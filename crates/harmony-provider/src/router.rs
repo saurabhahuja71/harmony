@@ -85,6 +85,7 @@ impl ProviderRouter {
     }
 
     /// Live model IDs from one provider (`GET /v1/models` or Ollama tags).
+    /// Caps the list so the TUI picker stays navigable.
     pub async fn list_models_for(&self, name: &str) -> Result<Vec<String>, ProviderError> {
         let providers = self.providers_snapshot();
         let Some(p) = providers
@@ -95,7 +96,8 @@ impl ProviderRouter {
                 "provider '{name}' is not loaded (set its API key first)"
             )));
         };
-        p.list_models().await
+        let models = p.list_models().await?;
+        Ok(truncate_models_for_picker(models))
     }
 
     /// Probe every loaded provider for live models.
@@ -108,20 +110,22 @@ impl ProviderRouter {
                 .list_models()
                 .await
                 .map_err(|e| e.to_string())
-                .map(|models| {
-                    // Keep the list usable in a TUI picker.
-                    let mut models = models;
-                    models.sort();
-                    models.dedup();
-                    if models.len() > 120 {
-                        models.truncate(120);
-                    }
-                    models
-                });
+                .map(truncate_models_for_picker);
             out.push((name, result));
         }
         out
     }
+}
+
+/// Keep the TUI model picker responsive (OpenRouter can return 1000+ IDs).
+fn truncate_models_for_picker(mut models: Vec<String>) -> Vec<String> {
+    models.sort();
+    models.dedup();
+    const MAX: usize = 120;
+    if models.len() > MAX {
+        models.truncate(MAX);
+    }
+    models
 }
 
 fn build_providers(config: &HarmonyConfig) -> Vec<Arc<dyn LlmProvider>> {

@@ -12,12 +12,12 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{
-        Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation,
-        ScrollbarState, Wrap,
+        Block, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar,
+        ScrollbarOrientation, ScrollbarState, Wrap,
     },
     Frame,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io;
 use std::time::Instant;
@@ -1039,6 +1039,13 @@ pub struct TuiApp {
     total_cost: f64,
     side_area: Cell<Rect>,
     options_area: Cell<Rect>,
+    /// Hit-test rect for the model picker popup (including border).
+    model_picker_area: Cell<Rect>,
+    /// Hit-test rect for the provider picker popup (including border).
+    provider_picker_area: Cell<Rect>,
+    /// Scroll/selection state so ↑/↓ and clicks stay in sync with the visible window.
+    model_list_state: RefCell<ListState>,
+    provider_list_state: RefCell<ListState>,
     /// When set, the event loop auto-starts the next long-running poll cycle.
     next_poll_at: Option<Instant>,
 }
@@ -1133,6 +1140,10 @@ impl TuiApp {
             total_cost: 0.0,
             side_area: std::cell::Cell::new(Rect::default()),
             options_area: std::cell::Cell::new(Rect::default()),
+            model_picker_area: Cell::new(Rect::default()),
+            provider_picker_area: Cell::new(Rect::default()),
+            model_list_state: RefCell::new(ListState::default()),
+            provider_list_state: RefCell::new(ListState::default()),
             next_poll_at: None,
         }
     }
@@ -1991,6 +2002,9 @@ impl TuiApp {
             .position(|p| p.name.eq_ignore_ascii_case(&self.provider))
             .unwrap_or(0);
         self.show_provider_picker = true;
+        if let Ok(mut state) = self.provider_list_state.try_borrow_mut() {
+            state.select(Some(self.provider_picker_index));
+        }
         true
     }
 
@@ -2008,6 +2022,9 @@ impl TuiApp {
         let len = self.providers.len() as isize;
         let next = (self.provider_picker_index as isize + delta).rem_euclid(len) as usize;
         self.provider_picker_index = next;
+        if let Ok(mut state) = self.provider_list_state.try_borrow_mut() {
+            state.select(Some(next));
+        }
         Some(self.providers[next].name.clone())
     }
 
@@ -2024,6 +2041,10 @@ impl TuiApp {
         self.model_picker_index = self.current_model_index();
         self.show_model_picker = true;
         self.show_help = false;
+        if let Ok(mut state) = self.model_list_state.try_borrow_mut() {
+            state.select(Some(self.model_picker_index));
+            *state.offset_mut() = 0;
+        }
         true
     }
 
@@ -2043,7 +2064,30 @@ impl TuiApp {
         let len = self.available_models.len() as isize;
         let next = (self.model_picker_index as isize + delta).rem_euclid(len) as usize;
         self.model_picker_index = next;
+        if let Ok(mut state) = self.model_list_state.try_borrow_mut() {
+            state.select(Some(next));
+        }
         Some(self.available_models[next].clone())
+    }
+
+    fn picker_click_index(area: Rect, column: u16, row: u16, offset: usize, len: usize) -> Option<usize> {
+        if len == 0 || area.width == 0 || area.height < 3 {
+            return None;
+        }
+        if column < area.x
+            || column >= area.x.saturating_add(area.width)
+            || row <= area.y
+            || row >= area.y.saturating_add(area.height).saturating_sub(1)
+        {
+            return None;
+        }
+        let visible_row = (row - area.y - 1) as usize;
+        let idx = offset.saturating_add(visible_row);
+        if idx < len {
+            Some(idx)
+        } else {
+            None
+        }
     }
 
     pub fn selected_picker_model(&self) -> Option<String> {
@@ -2663,17 +2707,24 @@ impl TuiApp {
             .collect();
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(" Providers · ↑/↓ · Enter select · Esc cancel ")
+            .title(" Providers · ↑/↓/wheel · Enter · Esc · click ")
             .border_style(Style::default().fg(THEME.text_accent))
             .style(Style::default().bg(THEME.surface));
         let list = List::new(items).block(block);
         let popup = centered_rect(60, 50, area);
+        self.provider_picker_area.set(popup);
         frame.render_widget(Clear, popup);
-        frame.render_widget(list, popup);
+        if let Ok(mut state) = self.provider_list_state.try_borrow_mut() {
+            state.select(Some(self.provider_picker_index));
+            frame.render_stateful_widget(list, popup, &mut state);
+        } else {
+            frame.render_widget(list, popup);
+        }
     }
 
     fn render_model_picker(&self, frame: &mut Frame, area: Rect) {
-        let picker_area = centered_rect(50, 40, area);
+        let picker_area = centered_rect(60, 55, area);
+        self.model_picker_area.set(picker_area);
         let items: Vec<ListItem> = self
             .available_models
             .iter()
@@ -2695,17 +2746,31 @@ impl TuiApp {
             })
             .collect();
         let title = match &self.provider_filter {
-            Some(p) => format!(" Models · {p} (↑/↓ Enter apply, Esc cancel) "),
-            None => " Select Model (↑/↓ or Tab, Enter apply, Esc cancel) ".into(),
+            Some(p) => format!(
+                " Models · {p} · {}/{} · ↑/↓/wheel · Enter · Esc · click ",
+                self.model_picker_index + 1,
+                self.available_models.len()
+            ),
+            None => format!(
+                " Models · {}/{} · ↑/↓/wheel · Enter · Esc · click ",
+                self.model_picker_index + 1,
+                self.available_models.len()
+            ),
         };
         let picker = List::new(items).block(
             Block::default()
                 .borders(Borders::ALL)
                 .title(title)
+                .border_style(Style::default().fg(THEME.text_accent))
                 .style(Style::default().bg(THEME.surface)),
         );
         frame.render_widget(Clear, picker_area);
-        frame.render_widget(picker, picker_area);
+        if let Ok(mut state) = self.model_list_state.try_borrow_mut() {
+            state.select(Some(self.model_picker_index));
+            frame.render_stateful_widget(picker, picker_area, &mut state);
+        } else {
+            frame.render_widget(picker, picker_area);
+        }
     }
 
     fn toggle_todo_panel(&mut self) {
@@ -3402,6 +3467,75 @@ pub async fn run_tui(
 
                         if let Event::Mouse(mouse_event) = event {
                             if app.mouse_enabled {
+                                // Provider / model pickers own the mouse while open.
+                                if app.show_provider_picker {
+                                    let area = app.provider_picker_area.get();
+                                    match mouse_event.kind {
+                                        crossterm::event::MouseEventKind::ScrollUp => {
+                                            let _ = app.move_provider_picker(-1);
+                                        }
+                                        crossterm::event::MouseEventKind::ScrollDown => {
+                                            let _ = app.move_provider_picker(1);
+                                        }
+                                        crossterm::event::MouseEventKind::Down(
+                                            crossterm::event::MouseButton::Left,
+                                        ) => {
+                                            let offset = app
+                                                .provider_list_state
+                                                .borrow()
+                                                .offset();
+                                            if let Some(idx) = TuiApp::picker_click_index(
+                                                area,
+                                                mouse_event.column,
+                                                mouse_event.row,
+                                                offset,
+                                                app.providers.len(),
+                                            ) {
+                                                app.provider_picker_index = idx;
+                                                if let Ok(mut state) =
+                                                    app.provider_list_state.try_borrow_mut()
+                                                {
+                                                    state.select(Some(idx));
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    continue;
+                                }
+                                if app.show_model_picker {
+                                    let area = app.model_picker_area.get();
+                                    match mouse_event.kind {
+                                        crossterm::event::MouseEventKind::ScrollUp => {
+                                            let _ = app.move_model_picker(-1);
+                                        }
+                                        crossterm::event::MouseEventKind::ScrollDown => {
+                                            let _ = app.move_model_picker(1);
+                                        }
+                                        crossterm::event::MouseEventKind::Down(
+                                            crossterm::event::MouseButton::Left,
+                                        ) => {
+                                            let offset =
+                                                app.model_list_state.borrow().offset();
+                                            if let Some(idx) = TuiApp::picker_click_index(
+                                                area,
+                                                mouse_event.column,
+                                                mouse_event.row,
+                                                offset,
+                                                app.available_models.len(),
+                                            ) {
+                                                app.model_picker_index = idx;
+                                                if let Ok(mut state) =
+                                                    app.model_list_state.try_borrow_mut()
+                                                {
+                                                    state.select(Some(idx));
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    continue;
+                                }
                                 match mouse_event.kind {
                                     crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
                                         // Workspace path bar: select like output (copy full path on release).
@@ -3610,10 +3744,13 @@ pub async fn run_tui(
                 continue;
             }
 
-                        // Terminals commonly report Shift+Tab as BackTab.
-                        if key.code == KeyCode::BackTab
-                            || (key.code == KeyCode::Tab
-                                && key.modifiers.contains(KeyModifiers::SHIFT))
+                        // Shift+Tab cycles permission only when no picker is open.
+                        // Pickers need Tab/BackTab for list navigation.
+                        if !app.show_provider_picker
+                            && !app.show_model_picker
+                            && (key.code == KeyCode::BackTab
+                                || (key.code == KeyCode::Tab
+                                    && key.modifiers.contains(KeyModifiers::SHIFT)))
                         {
                             app.cycle_permission(&agent);
                             continue;
@@ -4396,10 +4533,29 @@ async fn apply_live_provider(
     );
     match agent.list_models_for(name).await {
         Ok(models) if !models.is_empty() => {
-            app.available_models = models.clone();
+            // Prefer previously configured presets at the front of the live list.
+            let preferred = app
+                .providers
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(name))
+                .map(|p| p.models.clone())
+                .unwrap_or_default();
+            let mut ordered = Vec::new();
+            for m in &preferred {
+                if models.iter().any(|x| x == m) && !ordered.iter().any(|x| x == m) {
+                    ordered.push(m.clone());
+                }
+            }
+            for m in &models {
+                if !ordered.iter().any(|x| x == m) {
+                    ordered.push(m.clone());
+                }
+            }
+            app.available_models = ordered.clone();
+            app.provider_filter = Some(name.to_string());
             app.all_models = {
                 let mut all = app.all_models.clone();
-                for m in &models {
+                for m in &ordered {
                     if !all.iter().any(|x| x == m) {
                         all.push(m.clone());
                     }
@@ -4411,20 +4567,20 @@ async fn apply_live_provider(
                 .iter_mut()
                 .find(|p| p.name.eq_ignore_ascii_case(name))
             {
-                p.models = models.clone();
+                p.models = ordered.clone();
                 p.ready = true;
             }
-            let pick = if models.iter().any(|m| m == &app.model) {
+            let pick = if ordered.iter().any(|m| m == &app.model) {
                 app.model.clone()
             } else {
-                models[0].clone()
+                ordered[0].clone()
             };
             set_model(agent, session, app, pick.clone());
             persist_selection(app, agent, name, &pick).await;
             app.push_output(
                 &format!(
-                    "Live models on {name}: {} (showing {}). /model to pick.",
-                    models.len(),
+                    "Live models on {name}: {} (showing {}). ↑/↓ or mouse wheel to browse, Enter to save.",
+                    ordered.len(),
                     pick
                 ),
                 Style::default().fg(THEME.warning),
