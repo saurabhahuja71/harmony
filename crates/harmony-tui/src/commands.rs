@@ -2,6 +2,8 @@
 pub enum SlashCommand {
     Help,
     Model(Option<String>),
+    /// Switch or list LLM providers (`/provider` or `/provider openai`).
+    Provider(Option<String>),
     Mode(Option<String>),
     Tools,
     Clear,
@@ -38,6 +40,9 @@ impl SlashCommand {
         match parts[0] {
             "help" => SlashCommand::Help,
             "model" => SlashCommand::Model(parts.get(1).map(|s| s.to_string())),
+            "provider" | "providers" => {
+                SlashCommand::Provider(parts.get(1).map(|s| s.to_string()))
+            }
             "mode" => SlashCommand::Mode(parts.get(1).map(|s| s.to_string())),
             "tools" => SlashCommand::Tools,
             "clear" => SlashCommand::Clear,
@@ -83,6 +88,18 @@ mod tests {
             SlashCommand::Model(Some(m)) => assert_eq!(m, "gpt-4o"),
             _ => panic!("expected model command"),
         }
+    }
+
+    #[test]
+    fn parses_provider_command() {
+        match SlashCommand::parse("/provider openrouter") {
+            SlashCommand::Provider(Some(p)) => assert_eq!(p, "openrouter"),
+            _ => panic!("expected provider command"),
+        }
+        assert!(matches!(
+            SlashCommand::parse("/providers"),
+            SlashCommand::Provider(None)
+        ));
     }
 
     #[test]

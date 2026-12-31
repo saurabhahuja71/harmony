@@ -675,14 +675,53 @@ impl HarmonyConfig {
         providers
     }
 
-    /// All configured models from enabled providers, deduplicated in priority order.
+    /// Enabled providers that have credentials available (or need none).
+    pub fn ready_providers(&self) -> Vec<&ProviderConfig> {
+        self.enabled_providers()
+            .into_iter()
+            .filter(|p| provider_credentials_ready(p))
+            .collect()
+    }
+
+    /// All configured providers (enabled or not), sorted by priority — for `/provider` UI.
+    pub fn all_providers_sorted(&self) -> Vec<&ProviderConfig> {
+        let mut providers: Vec<_> = self.providers.iter().collect();
+        providers.sort_by_key(|p| p.priority);
+        providers
+    }
+
+    pub fn find_provider(&self, name: &str) -> Option<&ProviderConfig> {
+        let needle = name.to_ascii_lowercase();
+        self.providers
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(&needle))
+    }
+
+    /// Models for one provider (empty list means “any model name accepted”).
+    pub fn models_for_provider(&self, name: &str) -> Vec<String> {
+        self.find_provider(name)
+            .map(|p| p.models.clone())
+            .unwrap_or_default()
+    }
+
+    /// All configured models from **ready** providers, deduplicated in priority order.
     /// Falls back to the agent default when no provider lists models.
     pub fn available_models(&self) -> Vec<String> {
         let mut models = Vec::new();
-        for provider in self.enabled_providers() {
+        for provider in self.ready_providers() {
             for model in &provider.models {
                 if !models.iter().any(|m| m == model) {
                     models.push(model.clone());
+                }
+            }
+        }
+        if models.is_empty() {
+            // Fall back to enabled providers even without keys so /model still lists options.
+            for provider in self.enabled_providers() {
+                for model in &provider.models {
+                    if !models.iter().any(|m| m == model) {
+                        models.push(model.clone());
+                    }
                 }
             }
         }
@@ -692,5 +731,43 @@ impl HarmonyConfig {
             models.insert(0, self.agent.model.clone());
         }
         models
+    }
+
+    /// Provider name that owns `model`, if listed in config.
+    pub fn provider_name_for_model(&self, model: &str) -> Option<String> {
+        for provider in self.enabled_providers() {
+            if provider.models.iter().any(|m| m == model)
+                || (provider.models.is_empty() && provider_credentials_ready(provider))
+            {
+                return Some(provider.name.clone());
+            }
+        }
+        None
+    }
+}
+
+/// True when this provider can be called with the current environment.
+pub fn provider_credentials_ready(config: &ProviderConfig) -> bool {
+    if !config.enabled {
+        return false;
+    }
+    if config.api_key.as_ref().is_some_and(|k| !k.is_empty()) {
+        return true;
+    }
+    match config.kind {
+        ProviderKind::Ollama => true,
+        ProviderKind::OpenAiCompatible => match &config.api_key_env {
+            None => true,
+            Some(env) => {
+                // Accept a few common aliases for GitHub tokens.
+                if std::env::var(env).is_ok() {
+                    return true;
+                }
+                if env == "GITHUB_TOKEN" {
+                    return std::env::var("GH_TOKEN").is_ok();
+                }
+                false
+            }
+        },
     }
 }

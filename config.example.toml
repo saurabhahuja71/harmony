@@ -57,6 +57,10 @@ models = ["llama-3.3-70b-versatile"]
 enabled = false
 priority = 30
 
+# More cloud presets (OpenRouter, xAI, Gemini, DeepSeek, Hugging Face, GitHub Models)
+# live in config.multi.toml. In the TUI: /provider then /model.
+# Providers with api_key_env are used only when that env var is set.
+
 [safety]
 workspace_trust_required = true
 restrict_to_workspace = false
