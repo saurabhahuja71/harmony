@@ -697,6 +697,7 @@ impl Agent {
                 temperature: cfg.temperature,
                 max_tokens: cfg.max_tokens,
                 stream: cfg.stream,
+                session_id: Some(session.id.clone()),
             };
 
             let response = if cfg.stream {
@@ -927,6 +928,7 @@ impl Agent {
             temperature: 0.2,
             max_tokens: 2000,
             stream: false,
+            session_id: None,
         };
         let resp = self
             .provider

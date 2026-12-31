@@ -77,6 +77,8 @@ pub struct ChatRequest {
     pub temperature: f32,
     pub max_tokens: u32,
     pub stream: bool,
+    /// Stable conversation id for providers that require it (e.g. OpenCode Go `x-opencode-session`).
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]

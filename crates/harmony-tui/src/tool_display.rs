@@ -104,8 +104,17 @@ pub fn humanize_provider_error(raw: &str) -> String {
     {
         return "rate limited (TPM/quota)".into();
     }
-    if lower.contains("401") || lower.contains("unauthorized") {
-        return "unauthorized — check API credentials".into();
+    if lower.contains("api_key_expired")
+        || (lower.contains("expired") && lower.contains("key"))
+    {
+        return "API key expired — /key <provider> to paste a new one".into();
+    }
+    if lower.contains("401") || lower.contains("unauthorized") || lower.contains("invalid_api_key")
+    {
+        return "unauthorized — /key <provider> to replace the API key".into();
+    }
+    if lower.contains("x-opencode-session") {
+        return "OpenCode session header missing (upgrade Harmony)".into();
     }
     if lower.contains("403") || lower.contains("forbidden") {
         return "forbidden — check provider permissions".into();

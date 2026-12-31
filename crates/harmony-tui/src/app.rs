@@ -2644,7 +2644,7 @@ impl TuiApp {
             "/help      - Show this help",
             "/provider  - Choose LLM provider (live probe + save)",
             "/model     - Open model picker (live list when probed)",
-            "/key       - Set provider API key (/key openrouter <secret>)",
+            "/key       - Set/replace API key (/key opencode) then paste; overwrites TOML",
             "/probe     - Probe live models (/probe or /probe openrouter)",
             "/mode      - Set permission mode (/mode ask|allow|plan)",
             "/tools     - List available tools",
@@ -3088,7 +3088,7 @@ fn apply_agent_event(app: &mut TuiApp, event: AgentEvent) -> bool {
         AgentEvent::Error { message } => {
             app.end_stream();
             let clean = if message.to_ascii_lowercase().contains("rate limited") {
-                message
+                message.clone()
             } else {
                 humanize_provider_error(&message)
             };
@@ -3096,7 +3096,30 @@ fn apply_agent_event(app: &mut TuiApp, event: AgentEvent) -> bool {
                 &format!("[error] {clean}"),
                 Style::default().fg(THEME.error),
             );
-            app.status = "error".into();
+            if is_auth_provider_error(&message) {
+                let name = app.provider.clone();
+                if name != "unknown" && name != "router" {
+                    if let Some(p) = app
+                        .providers
+                        .iter_mut()
+                        .find(|p| p.name.eq_ignore_ascii_case(&name))
+                    {
+                        p.ready = false;
+                    }
+                    app.awaiting_key_for = Some(name.clone());
+                    app.status = format!("paste new API key for {name}, then Enter");
+                    app.push_output(
+                        &format!(
+                            "Paste a new API key for '{name}' now (or /key {name} <secret>). Esc cancels."
+                        ),
+                        Style::default().fg(THEME.warning),
+                    );
+                } else {
+                    app.status = "error".into();
+                }
+            } else {
+                app.status = "error".into();
+            }
         }
         AgentEvent::TokenUsage {
             prompt,
@@ -4597,16 +4620,53 @@ async fn apply_live_provider(
             );
         }
         Err(e) => {
+            let err = e.to_string();
+            if is_auth_provider_error(&err) {
+                if let Some(p) = app
+                    .providers
+                    .iter_mut()
+                    .find(|p| p.name.eq_ignore_ascii_case(name))
+                {
+                    p.ready = false;
+                }
+                app.awaiting_key_for = Some(name.to_string());
+                app.status = format!("paste new API key for {name}, then Enter");
+                app.push_output(
+                    &format!("Live probe failed for {name}: {err}"),
+                    Style::default().fg(THEME.error),
+                );
+                app.push_output(
+                    &format!(
+                        "API key looks invalid or expired. Paste a new key for '{name}' now (or /key {name} <secret>). It will overwrite the config TOML. Esc cancels."
+                    ),
+                    Style::default().fg(THEME.warning),
+                );
+                return Ok(());
+            }
             let model = app.model.clone();
             set_model(agent, session, app, model);
             app.push_output(
-                &format!("Live probe failed for {name}: {e}. Using configured models."),
+                &format!(
+                    "Live probe failed for {name}: {err}. Using configured models. /key {name} to replace the API key."
+                ),
                 Style::default().fg(THEME.error),
             );
         }
     }
     app.status = "idle".into();
     Ok(())
+}
+
+fn is_auth_provider_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("401")
+        || lower.contains("unauthorized")
+        || lower.contains("api_key_expired")
+        || lower.contains("invalid api key")
+        || lower.contains("incorrect api key")
+        || lower.contains("authentication")
+        || (lower.contains("expired") && lower.contains("key"))
+        || lower.contains("invalid_api_key")
 }
 
 async fn apply_provider_key(

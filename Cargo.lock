@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "harmony"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "clap",
@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-config"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "dirs",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-core"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-mcp"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-parallel"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-provider"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1158,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-safety"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-ssh"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-tool"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1217,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-tui"
-version = "1.1.36"
+version = "1.1.37"
 dependencies = [
  "anyhow",
  "arboard",
