@@ -1,6 +1,11 @@
 # harmony
 
-**harmony** is a local-first, production-oriented terminal coding agent written in Rust. It combines a streaming LLM agent loop, safe file/shell tools, parallel sub-agents, SSH remote execution, and a ratatui TUI — all driven by TOML configuration.
+**harmony** is a local-first, production-oriented terminal coding agent written in Rust.
+It combines a streaming LLM agent loop, safe file/shell tools, GitLab helpers, parallel
+sub-agents, SSH remote execution, MCP tools, and a ratatui TUI — all driven by TOML
+configuration.
+
+Current release: **v1.1.32** · [GitHub Releases](https://github.com/saurabhahuja71/harmony/releases)
 
 ## Architecture
 
@@ -24,21 +29,20 @@ flowchart TB
         Ollama[Ollama]
     end
 
-    subgraph Tools["harmony-tool"]
+    subgraph Tools["harmony-tool + harmony-mcp + harmony-ssh"]
         File[read/write/edit/list]
         Shell[Shell executor]
         Search[grep/glob]
         Git[git status/diff]
+        GitLab[GitLab CI/MR tools]
+        MCP[MCP tools]
+        SSH[remote_exec / ssh_execute]
     end
 
     subgraph Safety["harmony-safety"]
         Sandbox[Path + command sandbox]
         Trust[Workspace trust]
         Audit[Audit log]
-    end
-
-    subgraph Remote["harmony-ssh"]
-        SSH[SshManager]
     end
 
     TUI --> Agent
@@ -50,7 +54,6 @@ flowchart TB
     Agent --> Tools
     Tools --> Sandbox
     Tools --> Audit
-    TUI --> SSH
     Agent --> Session
     Agent --> Summarize
 ```
@@ -59,14 +62,15 @@ flowchart TB
 
 | Crate | Responsibility |
 |-------|----------------|
-| `harmony` | CLI entrypoint (`harmony`, `harmony exec`, etc.) |
+| `harmony` | CLI entrypoint (`harmony`, `harmony exec`, `upgrade`, …) |
 | `harmony-config` | TOML configuration loading/saving |
-| `harmony-core` | Agent loop, sessions, context management |
+| `harmony-core` | Agent loop, sessions, context management, goals |
 | `harmony-provider` | LLM providers + failover router |
-| `harmony-tool` | Tool registry and implementations |
+| `harmony-tool` | Tool registry (files, shell, git, GitLab, HTTP, …) |
+| `harmony-mcp` | MCP client — tools registered as `mcp_<server>_<tool>` |
 | `harmony-safety` | Sandbox, workspace trust, audit logging |
-| `harmony-parallel` | Parallel sub-agent execution |
-| `harmony-ssh` | SSH host management and remote exec |
+| `harmony-parallel` | Parallel sub-agent execution (git worktrees) |
+| `harmony-ssh` | SSH host management and remote tools |
 | `harmony-tui` | Interactive terminal UI + slash commands |
 
 ### Agent loop
@@ -76,17 +80,20 @@ flowchart TB
 3. LLM called with tool definitions (streaming)
 4. Tool calls executed concurrently per turn
 5. Results fed back until no more tool calls or max turns
-6. Session auto-saved to `~/.harmony/sessions/`
+6. Session auto-saved under `~/.harmony/sessions/` (override with `HARMONY_SESSION_DIR`)
 
 ## Installation
 
 ### Prebuilt binary (Linux x86_64) — recommended
 
-Download the latest release from
-[GitHub Releases](https://github.com/saurabhahuja71/harmony/releases).
-Release assets are named `harmony-linux-x86_64` (binary) and
-`harmony-<version>-linux-x86_64.tar.gz` (tarball). There is no bare asset
-named `harmony`.
+Assets on every release:
+
+| Asset | Purpose |
+|-------|---------|
+| `harmony-linux-x86_64` | Raw binary (stable name; use with `…/latest/download/…`) |
+| `harmony-<version>-linux-x86_64.tar.gz` | Tarball containing that binary + `SHA256SUMS` |
+
+There is **no** asset named bare `harmony` — that URL returns 404.
 
 ```bash
 # Binary (stable asset name on every release)
@@ -99,7 +106,7 @@ mv harmony ~/.local/bin/harmony
 
 harmony --version   # e.g. harmony 1.1.32
 
-# Or versioned tarball (replace VERSION, e.g. 1.1.32)
+# Or versioned tarball
 VERSION=1.1.32
 curl -fsSL -O \
   "https://github.com/saurabhahuja71/harmony/releases/download/v${VERSION}/harmony-${VERSION}-linux-x86_64.tar.gz"
@@ -108,30 +115,39 @@ install -m 755 harmony-linux-x86_64 ~/.local/bin/harmony
 ```
 
 Behind an HTTP(S) proxy, keep `https_proxy` / `HTTPS_PROXY` set (curl uses them).
-GitHub release downloads redirect to `release-assets.githubusercontent.com`; if
-that host is blocked, download from a machine that can reach GitHub or copy the
-binary in another way.
+GitHub release downloads redirect to `release-assets.githubusercontent.com`; if that
+host is blocked, download elsewhere and copy the binary in.
 
 **Runtime:** Linux x86_64 (glibc). Optional: `git` (worktrees / git tools), `ssh` (remote tools).
 
 ### Build from source
 
-**Requirements:** Rust 1.75+, `bash`, `git` (optional), `ssh` (for remote features)
+**Requirements:** recent stable Rust (edition 2021), `bash`, optional `git` / `ssh`
 
 ```bash
 git clone https://github.com/saurabhahuja71/harmony.git
 cd harmony
-cargo build --release
+cargo build --release -p harmony --bin harmony
 install -m 755 target/release/harmony ~/.local/bin/harmony
 harmony --version
 ```
 
-Config is written to `~/.harmony/config.toml`. See [`config.example.toml`](config.example.toml) for all options. Local stacks (Ollama / SGLang) are documented below and in that example file.
+If you set `CARGO_TARGET_DIR`, the binary is `$CARGO_TARGET_DIR/release/harmony`.
+
+Create a default config with:
+
+```bash
+harmony init    # writes ~/.harmony/config.toml when missing
+```
+
+See [`config.example.toml`](config.example.toml) for options. Multi-cloud presets live in
+[`config.multi.toml`](config.multi.toml). Local stacks (Ollama / SGLang) are below and in
+the example file.
 
 ## Quick start
 
 ```bash
-# Trust workspace and start interactive TUI
+# Trust workspace and start interactive TUI (default command)
 harmony --trust
 
 # Headless single task
@@ -142,27 +158,55 @@ harmony --model gpt-4o --trust
 
 # Resume a session
 harmony chat --session <session-id>
+# or inside the TUI: /resume
 ```
 
 ### Provider setup
 
 Harmony talks to **any OpenAI-compatible Chat Completions API**, plus a first-class
-**Ollama** provider. Providers are tried in `priority` order (lower = first) with
-automatic failover. Point `base_url` at your server; Harmony appends
-`/v1/chat/completions` unless the URL already ends with `/v1` or
-`/chat/completions`.
+**Ollama** provider. Enabled providers whose credentials are ready (API key present, or
+Ollama with no key) are tried in `priority` order (lower = first) with automatic failover.
 
-#### Ollama (default local setup)
+Point `base_url` at your server; Harmony appends `/v1/chat/completions` unless the URL
+already ends with `/v1` or `/chat/completions`.
 
-Works well for daily coding with GGUF models (Q4_K_M / Q5_K_M are good defaults).
+#### Multi-provider presets (`config.multi.toml`) — recommended flexible setup
+
+[`config.multi.toml`](config.multi.toml) keeps OCI GenAI, OpenRouter, OpenAI, xAI, Gemini,
+DeepSeek, Hugging Face, Groq, GitHub Models, and Ollama in one file. Providers with
+`api_key_env` are used only when that env var is set (missing keys do not break startup).
+
+| Provider | Env key | Typical models |
+|----------|---------|----------------|
+| `oci-genai` | `OCI_GENAI_API_KEY` (+ `OCI_GENAI_PROJECT_ID` header) | Sol / Terra / Luna / Grok |
+| `openrouter` | `OPENROUTER_API_KEY` | Claude, Gemini, DeepSeek, … |
+| `openai` | `OPENAI_API_KEY` | gpt-4.1, gpt-4o, … |
+| `xai` | `XAI_API_KEY` | grok-3, … |
+| `gemini` | `GEMINI_API_KEY` | gemini-2.5-pro, … |
+| `deepseek` | `DEEPSEEK_API_KEY` | deepseek-chat, … |
+| `huggingface` | `HF_TOKEN` | Llama / Qwen Instruct |
+| `groq` | `GROQ_API_KEY` | llama-3.3-70b, … |
+| `github-models` | `GITHUB_TOKEN` or `GH_TOKEN` | GitHub Models catalog |
+| `ollama` | (none) | local models |
+
+In the TUI:
+
+1. `/provider` — pick a provider (ready ones first; others show “need key”)
+2. `/model` — pick a model from that provider’s list
+
+Claude is available via OpenRouter (`OPENROUTER_API_KEY`) or any Anthropic-compatible
+OpenAI-style proxy you add as another `[[providers]]` block.
 
 ```bash
-# Install & pull a model (local or remote Ollama host)
-ollama pull qwen2.5-coder:32b
-# or: ollama pull llama3.2
+harmony --config config.multi.toml --trust
+# or export HARMONY_CONFIG=/path/to/config.multi.toml
 ```
 
-`~/.harmony/config.toml` (or pass `-c path/to.toml`):
+#### Ollama (local)
+
+```bash
+ollama pull qwen2.5-coder:32b
+```
 
 ```toml
 [agent]
@@ -174,41 +218,23 @@ max_turns = 50
 [[providers]]
 name = "ollama"
 kind = "ollama"
-# Local default; use host:port if Ollama is remote
 base_url = "http://127.0.0.1:11434"
 models = ["qwen2.5-coder:32b", "llama3.2", "codellama"]
 enabled = true
 priority = 10
 ```
 
-```bash
-harmony --trust
-# or one-shot with an alternate config
-harmony --config config.example.toml --trust exec "summarize this repo"
-```
+Tips: match `[agent].model` to `ollama list`; use a smaller context window in `[session]` for long runs.
 
-Tips:
-- Match `[agent].model` to a name Ollama actually serves (`ollama list`).
-- For a second Ollama on another port: set `base_url = "http://127.0.0.1:11435"`.
-- Smaller context windows (e.g. 32k) keep long agent sessions stable — see `[session]` in the example config.
-
-#### SGLang (OpenAI-compatible, high throughput)
-
-SGLang exposes an OpenAI-compatible API. Use `kind = "openai_compatible"`, leave
-`models = []` to accept whatever model name the server registered, and set a
-dummy API key if the server expects one.
+#### SGLang (OpenAI-compatible)
 
 ```toml
 [agent]
-model = "qwen2.5-coder-32b-q4_k_m.gguf"   # must match SGLang --model-path / served name
-temperature = 0.2
-max_tokens = 4096
-max_turns = 50
+model = "qwen2.5-coder-32b-q4_k_m.gguf"
 
 [[providers]]
 name = "sglang"
 kind = "openai_compatible"
-# Server root only — Harmony adds /v1/chat/completions
 base_url = "http://127.0.0.1:30000"
 api_key = "sglang"
 models = []          # empty = accept any model name
@@ -216,36 +242,13 @@ enabled = true
 priority = 1
 ```
 
-```bash
-# After SGLang is listening (local or via SSH tunnel to :30000)
-harmony --config ~/.harmony/config.toml --trust
-# smoke test
-harmony --trust exec "reply with the single word: pong"
-```
-
-Tips:
-- Prefer **AWQ INT4** or **BF16 safetensors** on NVIDIA GPUs when quality matters; GGUF Q4 is fine for throughput.
-- If the server is remote, open an SSH tunnel and keep `base_url` on localhost, e.g.  
-  `ssh -N -L 30000:127.0.0.1:30000 user@gpu-host`
-- Optional Ollama fallback (higher `priority` number = tried later):
-
-```toml
-[[providers]]
-name = "ollama-fallback"
-kind = "ollama"
-base_url = "http://127.0.0.1:11434"
-models = ["qwen2.5-coder:32b"]
-enabled = true
-priority = 20
-```
-
-#### OpenAI / Azure / Groq / Together / etc.
+#### OpenAI / Groq / other OpenAI-compatible APIs
 
 ```toml
 [[providers]]
 name = "openai"
 kind = "openai_compatible"
-base_url = "https://api.openai.com"
+base_url = "https://api.openai.com"   # or …/v1 — both work
 api_key_env = "OPENAI_API_KEY"
 models = ["gpt-4o"]
 enabled = true
@@ -255,65 +258,69 @@ priority = 5
 model = "gpt-4o"
 ```
 
-Set `OPENAI_API_KEY` (or the env name you put in `api_key_env`) in your environment.
+#### OCI Generative AI
 
-#### Multi-provider presets (`config.multi.toml`)
+Presets: [`config.oci-sol.toml`](config.oci-sol.toml), [`config.oci-grok.toml`](config.oci-grok.toml),
+or the `oci-genai` block in `config.multi.toml`.
 
-Use [`config.multi.toml`](config.multi.toml) to keep OCI GenAI, OpenRouter, OpenAI,
-xAI, Gemini, DeepSeek, Hugging Face, Groq, GitHub Models, and Ollama in one file.
-Providers with `api_key_env` are used only when that env var is set (so missing
-keys do not break startup). In the TUI:
+```bash
+export OCI_GENAI_API_KEY="$(<"$HOME/.oci/oci-genai-iad.key")"
+export OCI_GENAI_PROJECT_ID="your-generative-ai-project-ocid"
+harmony --config config.oci-sol.toml --trust
+```
 
-1. `/provider` — pick a provider (ready ones first; others show “need key”)
-2. `/model` — pick a model from that provider’s list
-
-Claude is available via OpenRouter (`OPENROUTER_API_KEY`) or any Anthropic-compatible
-OpenAI-style proxy you add as another `[[providers]]` block.
+The preset sends OCI’s required `OpenAI-Project` header. A local `oh` shell helper can
+load the same env and default to `config.multi.toml` without storing credentials in the repo.
 
 ## Slash commands (TUI)
 
 | Command | Description |
 |---------|-------------|
-| `/help` | Show command help |
-| `/provider [name]` | Choose LLM provider (picker, or jump by name) |
-| `/model [name]` | Show or set model |
-| `/mode ask|allow|plan` | Change permission mode |
+| `/help` | Show slash-command help |
+| `/provider [name]` | Choose LLM provider (picker, or jump by name). Alias: `/providers` |
+| `/model [name]` | Open model picker, or set model by name |
+| `/mode ask\|allow\|plan` | Permission mode (`Shift+Tab` cycles) |
 | `/tools` | List available tools |
-| `/clear` | Clear output pane |
+| `/clear` | Clear the output pane |
 | `/new` | Start a fresh session |
-| `/compact` | Drop oldest messages when the session is long |
-| `/todo` | Toggle the todo panel (`/todo add <task>`, `/todo clear`) |
-| `/resume` | Resume last session |
+| `/compact` | Summarize / drop older messages when the session is long |
+| `/todo` | Toggle todo panel (`/todo add <task>`, `/todo clear`). Alias: `/todos` |
+| `/resume` | Resume the last session |
+| `/skills` | List loaded skills |
+| `/goal` | Show long-running poll/fix goal status. Alias: `/poll` |
+| `/stop` | Cancel an active long-running poll/fix loop |
 | `/ssh list` | List SSH hosts |
 | `/ssh connect <alias>` | Connect to host |
 | `/ssh exec <alias> <cmd>` | Run remote command |
 | `/parallel task1; task2` | Queue parallel tasks |
-| `/debug` | Debug mode info |
-| `/skills` | List loaded skills |
-| `/toggle-mouse` | Enable/disable mouse capture + text selection (`F6` or `F8`) |
-| `/workspace` | Toggle workspace path restriction |
-
-The `http_request` tool is enabled by default and supports bounded GET, POST,
-PUT, PATCH, and DELETE requests to explicit `http://` or `https://` URLs. Set
-`[tools].http = false` to disable it.
+| `/debug` | Toggle debug mode info |
+| `/mouse` | Toggle mouse capture + text selection (`F6` / `F8`). Alias: `/toggle-mouse` |
+| `/workspace` | Toggle workspace path restriction. Alias: `/toggle-workspace` |
+| `/quit` / `/exit` | Exit (aborts in-flight turn and saves) |
 
 ## TUI features
 
-- **Streaming transcript** with word-wrap, visible scrollbar, mouse wheel scrolling, `PageUp`/`PageDown` scrolling, and click-to-expand/collapse tool cards (long outputs are auto-folded).
-- **Text selection & copy:** drag with the mouse to select, `Ctrl+Shift+C` / `Ctrl+C` copies; double/triple click selects word/line. `Ctrl+X` cuts the input selection, `Ctrl+V` pastes.
-- **Multiline input:** `Shift+Enter` inserts a newline, `↑/↓` recall history, `Ctrl+A` selects all in the input.
-- **Tool approvals:** Harmony starts in `allow` mode by default. Use `/mode ask` for destructive-command prompts, or `/mode plan` to approve proposed changes before execution.
-- **Reasoning display:** providers that stream `reasoning_content` render a timed `💭 Thought: 14.3s` block with the model's reasoning, collapsed by default.
-- **Options picker:** when the agent calls `ask_options`, a numbered picker appears (`↑/↓` + `Enter`, or click); typing a printable character switches to a custom answer, `Esc` dismisses.
-- **Todo side panel:** optional task list on the right (hidden by default). `Ctrl+T` or `/todo` opens/focuses/closes it, `Space` toggles an item, `d` deletes, `[`/`]` resize while focused, mouse clicks toggle. Todos persist with the session and sync with the agent's `todo` tool.
-- **Rich status bar:** spinner, live token count + context usage %, permission mode, and mouse state. Mouse capture starts off; use `F6`, `F8`, or `/mouse` to enable it. Permission mode cycles with `Shift+Tab`; `Ctrl+Q` quits immediately.
-- **Focus management:** the todo panel can hold keyboard focus (`Tab`/`Esc` returns to input); the input stays reachable at all times.
+Layout (top → bottom): **workspace path** · **Output** · **Activity** · **Harmony** bar · **Input** · **shortcuts**.
+
+- **Workspace path bar:** full path on top; drag to select and copy (`Ctrl+C` / `Ctrl+Shift+C`).
+- **Activity row:** live `thinking` / `executing` / idle status above the Harmony identity bar.
+- **Streaming transcript:** word-wrap, scrollbar, mouse wheel, `PageUp`/`PageDown`, click tool headers to expand/collapse (long outputs auto-fold).
+- **Provider / model pickers:** `/provider` and `/model` with ↑/↓ + Enter; providers without keys show “need key”.
+- **Options picker:** `ask_options` shows a numbered picker (↑/↓ + Enter, or click); typing switches to a custom answer; `Esc` dismisses. Options render inline with the Output panel.
+- **Todo side panel:** hidden by default. `Ctrl+T` or `/todo` opens it; `Space` toggles, `d` deletes, `[`/`]` resize while focused.
+- **Text selection & copy:** mouse drag; `Ctrl+X` cuts input selection; `Ctrl+V` pastes.
+- **Multiline input:** `Shift+Enter` newline; `↑/↓` history; `Ctrl+A` select all in input.
+- **Queue bump:** while a turn is busy, empty **Enter twice** aborts the current turn and runs the next queued prompt now.
+- **Tool approvals:** default permission mode is `allow`. `/mode ask` prompts on destructive commands; `/mode plan` proposes changes before execution. `Shift+Tab` cycles modes.
+- **Reasoning display:** providers that stream `reasoning_content` show a timed thought block (collapsed by default).
+- **Shortcuts / status:** bottom row shows key hints; token count, context %, permission mode, and mouse state. Mouse starts **off**; enable with `F6`, `F8`, or `/mouse`. `Ctrl+Q` quits immediately; `Esc` / `Ctrl+C` stop the in-flight turn.
 
 ## CLI reference
 
 ```bash
-harmony                        # Interactive TUI
-harmony exec "task"              # Headless execution
+harmony                              # Interactive TUI (same as `harmony chat`)
+harmony chat --session <id>          # Resume session by ID
+harmony exec "task"                  # Headless execution
 harmony exec "task" --format json
 harmony parallel --tasks "fix tests; update docs"
 harmony sessions list
@@ -323,7 +330,10 @@ harmony ssh connect prod
 harmony ssh exec prod "uptime"
 harmony debug analyze error.log
 harmony debug start -- ./myapp --arg
-harmony init                     # Create ~/.harmony/config.toml
+harmony debug start --debugger gdb -- ./myapp
+harmony init                         # Create ~/.harmony/config.toml if missing
+harmony upgrade                      # Download latest GitHub release over this binary
+harmony eval --all --format json     # Autonomy contract evaluations
 ```
 
 ### Flags
@@ -348,22 +358,29 @@ harmony init                     # Create ~/.harmony/config.toml
 | `glob` | Find files by glob pattern |
 | `project_index` | Build project structure + symbol index |
 | `search_codebase` | Relevance search across indexed project |
+| `code_outline` | Extract functions/structs/classes from source |
 | `shell` | Execute sandboxed shell commands |
-| `git_status` | Git working tree status |
-| `git_diff` | Git diff (optional path, staged) |
-| `git_log` | Recent commit history |
-| `git_commit` | Stage all and commit with message |
-| `code_outline` | Extract functions/structs/classes from source files |
+| `run_tests` | Focused test/build/typecheck/lint with bounded output |
+| `analyze_failure` | Root-cause hint from logs / command output |
+| `http_request` | Bounded GET/POST/PUT/PATCH/DELETE to explicit URLs |
+| `git_status` / `git_diff` / `git_log` / `git_commit` | Git helpers |
+| `todo` | Add/complete/reopen/remove tasks (live TUI todo list) |
+| `ask_options` | Ask the user to pick from options (TUI picker) |
 | `read_skill` | Load a skill workflow by name |
-| `todo` | Add/complete/reopen/remove tasks (live session todo list) |
-| `ask_options` | Ask the user to pick from a list of options (TUI picker) |
-| `remote_exec` | Run command on SSH host (when configured) |
-| `remote_read_file` | Read file from SSH host |
-| `remote_list_dir` | List directory on SSH host |
+| `credential_status` | Check whether a GitLab token env var exists (no secret leak) |
+| `gitlab_investigate_failed_jobs` | Investigate failed GitLab CI jobs/pipelines |
+| `gitlab_retry_job` / `gitlab_retry_pipeline` | Retry GitLab job or pipeline |
+| `gitlab_merge_request_status` | MR status for goal-oriented workflows |
+| `remote_exec` / `remote_read_file` / `remote_list_dir` | SSH remote tools (when hosts configured) |
+| `ssh_execute` | SSH execute helper registered with the same host list |
+| `mcp_<server>_<tool>` | Tools from configured MCP servers |
+
+Disable HTTP with `[tools].http = false`. GitLab tools use `GITLAB_TOKEN` / `GL_TOKEN`
+(or values discovered from the environment) and never print secrets.
 
 ## MCP integration
 
-Configure MCP servers in `~/.harmony/config.toml`. Tools are auto-registered as `mcp_<server>_<tool>`:
+Configure MCP servers in config. Tools are auto-registered as `mcp_<server>_<tool>`:
 
 ```toml
 [[mcp.servers]]
@@ -374,11 +391,11 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/workspace"]
 
 ## Safety model
 
-- **Workspace trust:** Untrusted workspaces are blocked until `--trust` or explicit trust
-- **Path sandbox:** File operations restricted to workspace by default
-- **Command allow-list:** Only approved commands can run via `shell` tool
-- **Destructive confirmation:** `rm`, `git reset --hard`, etc. require confirmation (unless `--full-auto`)
-- **Audit log:** All tool calls logged to `~/.harmony/audit.log`
+- **Workspace trust:** untrusted workspaces are blocked until `--trust` or explicit trust
+- **Path sandbox:** file operations restricted to workspace by default (`/workspace` toggles)
+- **Command allow-list:** only approved commands run via the `shell` tool
+- **Destructive confirmation:** `rm`, `git reset --hard`, etc. require confirmation unless `--full-auto`
+- **Audit log:** tool calls logged to `~/.harmony/audit.log` (override with `HARMONY_AUDIT_LOG_PATH`)
 
 ## Parallel execution
 
@@ -386,11 +403,10 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/workspace"]
 harmony parallel --tasks "add unit tests for auth; document API endpoints; fix clippy warnings"
 ```
 
-Each task runs in an isolated agent session concurrently. In git repos, tasks automatically use **git worktrees** for safe parallel edits.
+Each task runs in an isolated agent session concurrently. In git repos, tasks automatically
+use **git worktrees** for safer parallel edits.
 
 ## SSH
-
-Configure hosts in `~/.harmony/config.toml`:
 
 ```toml
 [[ssh.hosts]]
@@ -409,41 +425,68 @@ harmony ssh exec prod "journalctl -u myapp -n 50"
 ## Debugging
 
 ```bash
-# Analyze error logs
 harmony debug analyze /var/log/app.log
-
-# Launch interactive debugger
 harmony debug start -- ./target/debug/myapp
 harmony debug start --debugger gdb -- ./myapp
 ```
 
+## Goal-oriented autonomy
+
+Harmony persists goal criteria and evidence with every session. For code changes it
+expects inspection, an edit, diff review, and focused verification before reporting
+completion. Repeated failed tool actions count as recovery attempts; after the bounded
+retry threshold Harmony stops and asks for direction.
+
+Long-running poll/fix goals (for example “keep fixing CI for 2 hours”) can be attached
+from natural language. In the TUI:
+
+- `/goal` or `/poll` — show status
+- `/stop` — cancel the active poll/fix loop
+
+```bash
+harmony eval --all --format json
+harmony upgrade
+```
+
 ## Configuration
 
-Full example: [`config.example.toml`](config.example.toml)
+Examples in the repo:
+
+| File | Use |
+|------|-----|
+| [`config.example.toml`](config.example.toml) | Annotated full example |
+| [`config.multi.toml`](config.multi.toml) | Multi-cloud presets + `/provider` |
+| [`config.oci-sol.toml`](config.oci-sol.toml) | OCI GenAI Sol default |
+| [`config.oci-grok.toml`](config.oci-grok.toml) | OCI-hosted Grok |
+| [`config.ollama-daily.toml`](config.ollama-daily.toml) | Local Ollama daily driver |
+| [`config.sglang.toml`](config.sglang.toml) / `config.sglang-hq.toml` | SGLang |
 
 Key sections:
-- `[agent]` — model, temperature, max tokens, system prompt
-- `[[providers]]` — LLM provider definitions with failover priority
+
+- `[agent]` — model, temperature, max tokens, system prompt, `permission_mode`, `full_auto`
+- `[[providers]]` — LLM providers; ready credentials preferred by the router
 - `[safety]` — sandbox rules, allow-list, audit settings
-- `[tools]` — enable/disable tool groups
+- `[tools]` — enable/disable tool groups (`http`, `shell`, `git`, …)
 - `[session]` — persistence and context window settings
-- `[[ssh.hosts]]` — remote machine definitions
-- `[[mcp.servers]]` — MCP server stubs (extensibility hook)
+- `[[ssh.hosts]]` — remote machines
+- `[[mcp.servers]]` — MCP server processes
+
+Harmony stores config, sessions, skills, and logs under `~/.harmony/`. If no Harmony
+config exists, it still reads a legacy `~/.forge/config.toml` when present.
 
 ## Extensibility
 
-- **Skills/plugins:** Load from `skills/` or `~/.harmony/skills/` — each directory with a `SKILL.md` file
-- **MCP client:** `[[mcp.servers]]` config section — tools auto-registered as `mcp_<server>_<tool>`
-- **Hooks:** Pre/post tool and turn lifecycle via `HookRegistry` (see `docs/ARCHITECTURE.md`)
-- **tree-sitter:** Code intelligence layer upgrade (planned)
-- **Worktree isolation:** Parallel agents in git worktrees (`harmony-parallel`)
+- **Skills/plugins:** `skills/` in the workspace or `~/.harmony/skills/` — each directory with a `SKILL.md`
+- **MCP client:** `[[mcp.servers]]` — tools auto-registered as `mcp_<server>_<tool>`
+- **Hooks:** pre/post tool and turn lifecycle via `HookRegistry` (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md))
+- **Worktree isolation:** parallel agents in git worktrees (`harmony-parallel`)
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full implementation status and roadmap.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for implementation status and roadmap.
 
 ## Development
 
 ```bash
-cargo build
+cargo build -p harmony --bin harmony
 cargo test
 RUST_LOG=harmony=debug harmony --trust exec "hello"
 ```
@@ -451,26 +494,3 @@ RUST_LOG=harmony=debug harmony --trust exec "hello"
 ## License
 
 MIT
-
-## OCI Generative AI Grok
-
-Harmony can use OCI-hosted Grok through its OpenAI-compatible Chat Completions endpoint. Copy or pass `config.oci-grok.toml`, then provide credentials only through the environment:
-
-```bash
-export OCI_GENAI_API_KEY="$(<"$HOME/.oci/oci-genai-iad.key")"
-export OCI_GENAI_PROJECT_ID="your-generative-ai-project-ocid"
-harmony --config config.oci-grok.toml --trust
-```
-
-The preset selects `xai.grok-4.7`, sends OCI's required `OpenAI-Project` header, and keeps destructive actions in permission-prompt mode. The local `oh` launcher supplies the same environment without storing credentials in this repository.
-
-## Goal-oriented autonomy
-
-Harmony persists goal criteria and evidence with every session. For code changes it requires inspection, an edit, diff review, and successful focused verification before it can report completion. Repeated failed tool actions are recorded as recovery attempts; after the bounded retry threshold Harmony stops and requests user direction instead of looping.
-
-```bash
-harmony eval --all --format json
-harmony upgrade
-```
-
-Harmony stores new config, sessions, skills, and logs in `~/.harmony/`. It still reads an existing `~/.forge/config.toml` when no Harmony config exists, preserving older installations.
