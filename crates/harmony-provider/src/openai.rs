@@ -51,6 +51,29 @@ impl OpenAiCompatibleProvider {
             format!("{base}/v1/chat/completions")
         }
     }
+
+    fn models_url(&self) -> String {
+        let base = self.base_url.trim_end_matches('/');
+        if base.ends_with("/chat/completions") {
+            let trimmed = base.trim_end_matches("/chat/completions");
+            format!("{trimmed}/models")
+        } else if base.ends_with("/v1") {
+            format!("{base}/models")
+        } else {
+            format!("{base}/v1/models")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ModelsListResponse {
+    #[serde(default)]
+    data: Vec<ModelListItem>,
+}
+
+#[derive(Deserialize)]
+struct ModelListItem {
+    id: String,
 }
 
 #[derive(Serialize)]
@@ -186,7 +209,43 @@ impl LlmProvider for OpenAiCompatibleProvider {
     }
 
     fn supports_model(&self, model: &str) -> bool {
+        // Empty allowlist = accept any live model ID. Non-empty = prefer configured
+        // presets but still accept unknown IDs when this provider is preferred by the router.
         self.models.is_empty() || self.models.iter().any(|m| m == model)
+    }
+
+    async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
+        let url = self.models_url();
+        let mut req = self.client.get(&url);
+        for (name, value) in &self.headers {
+            req = req.header(name, value);
+        }
+        if let Some(key) = &self.api_key {
+            req = req.bearer_auth(key);
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| ProviderError::Http(e.to_string()))?;
+        if !resp.status().is_success() {
+            return Err(api_error_from_response(resp).await);
+        }
+        let parsed: ModelsListResponse = resp
+            .json()
+            .await
+            .map_err(|e| ProviderError::Parse(e.to_string()))?;
+        let mut ids: Vec<String> = parsed
+            .data
+            .into_iter()
+            .map(|m| m.id)
+            .filter(|id| !id.is_empty())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() && !self.models.is_empty() {
+            return Ok(self.models.clone());
+        }
+        Ok(ids)
     }
 
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, ProviderError> {

@@ -9,7 +9,7 @@ use harmony_parallel::ParallelExecutor;
 use harmony_safety::{AuditLogger, Sandbox, WorkspaceTrust};
 use harmony_ssh::{register_ssh_tools, SshManager};
 use harmony_tool::{SkillLoader, ToolRegistry};
-use harmony_tui::{run_tui, ProviderInfo};
+use harmony_tui::{run_tui, ConfigEditor, ProviderInfo};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -139,6 +139,7 @@ async fn main() -> Result<()> {
     }
 
     let config = HarmonyConfig::load_or_default(cli.config.as_deref())?;
+    let config_path = HarmonyConfig::resolve_config_path(cli.config.as_deref());
 
     if let Some(Commands::Init) = &cli.command {
         let path = HarmonyConfig::default_config_path();
@@ -247,6 +248,13 @@ async fn main() -> Result<()> {
     let agent = Arc::new(agent);
     let store = SessionStore::new(config.session.storage_dir.clone())?;
 
+    // Editable copy of the on-disk TOML (without runtime system_prompt expansion)
+    // so /provider, /model, and /key can overwrite the active config file.
+    let config_editor = Some(ConfigEditor {
+        path: config_path,
+        config: Arc::new(std::sync::RwLock::new(config.clone())),
+    });
+
     match cli.command {
         None => {
             let mut session = Session::new(workspace.clone(), agent.model());
@@ -259,6 +267,7 @@ async fn main() -> Result<()> {
                 skill_loader.clone(),
                 harmony_config.available_models(),
                 provider_catalog(&harmony_config),
+                config_editor.clone(),
             )
             .await?;
         }
@@ -279,6 +288,7 @@ async fn main() -> Result<()> {
                 skill_loader.clone(),
                 harmony_config.available_models(),
                 provider_catalog(&harmony_config),
+                config_editor,
             )
             .await?;
         }

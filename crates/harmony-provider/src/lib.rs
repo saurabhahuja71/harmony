@@ -140,4 +140,10 @@ pub trait LlmProvider: Send + Sync {
         &self,
         request: ChatRequest,
     ) -> Result<BoxStream<StreamEvent>, ProviderError>;
+
+    /// Live model catalog from the provider (`GET /v1/models`, Ollama tags, …).
+    /// Default is empty — callers fall back to config presets.
+    async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(Vec::new())
+    }
 }

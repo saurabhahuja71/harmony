@@ -264,7 +264,7 @@ impl From<&HarmonyConfig> for RuntimeAgentConfig {
 }
 
 pub struct Agent {
-    provider: Arc<dyn LlmProvider>,
+    provider: Arc<ProviderRouter>,
     tools: Arc<ToolRegistry>,
     config: RwLock<RuntimeAgentConfig>,
     hooks: Arc<HookRegistry>,
@@ -272,7 +272,7 @@ pub struct Agent {
 
 impl Agent {
     pub fn new(
-        provider: Arc<dyn LlmProvider>,
+        provider: Arc<ProviderRouter>,
         tools: Arc<ToolRegistry>,
         config: RuntimeAgentConfig,
     ) -> Self {
@@ -285,7 +285,7 @@ impl Agent {
     }
 
     pub fn from_harmony_config(config: &HarmonyConfig, tools: Arc<ToolRegistry>) -> Self {
-        let provider = Arc::new(ProviderRouter::from_config(config)) as Arc<dyn LlmProvider>;
+        let provider = Arc::new(ProviderRouter::from_config(config));
         Self::new(provider, tools, RuntimeAgentConfig::from(config))
     }
 
@@ -293,8 +293,34 @@ impl Agent {
         self.hooks.clone()
     }
 
+    pub fn router(&self) -> Arc<ProviderRouter> {
+        self.provider.clone()
+    }
+
     pub fn set_model(&self, model: String) {
         self.config.write().model = model;
+    }
+
+    /// Prefer a named provider for the next turns (live model IDs, key switches).
+    pub fn set_preferred_provider(&self, name: Option<&str>) {
+        self.provider.set_preferred_provider(name);
+    }
+
+    pub fn preferred_provider(&self) -> Option<String> {
+        self.provider.preferred_provider()
+    }
+
+    /// Rebuild HTTP clients after config/key changes.
+    pub fn reload_providers(&self, config: &HarmonyConfig) {
+        self.provider.reload(config);
+    }
+
+    pub async fn list_models_for(&self, provider: &str) -> Result<Vec<String>, ProviderError> {
+        self.provider.list_models_for(provider).await
+    }
+
+    pub async fn probe_all_models(&self) -> Vec<(String, Result<Vec<String>, String>)> {
+        self.provider.probe_all_models().await
     }
 
     /// Select the provider request mode for the next turn.

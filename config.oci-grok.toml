@@ -38,12 +38,15 @@ kind = "openai_compatible"
 base_url = "https://openrouter.ai/api/v1"
 api_key_env = "OPENROUTER_API_KEY"
 models = [
-  "anthropic/claude-sonnet-4",
-  "anthropic/claude-opus-4",
+  "anthropic/claude-sonnet-4.5",
+  "anthropic/claude-sonnet-4.6",
+  "anthropic/claude-opus-4.6",
+  "anthropic/claude-opus-4.5",
+  "anthropic/claude-haiku-4.5",
+  "~anthropic/claude-sonnet-latest",
+  "~anthropic/claude-opus-latest",
   "google/gemini-2.5-pro",
   "deepseek/deepseek-chat",
-  "openai/gpt-4.1",
-  "x-ai/grok-3",
 ]
 enabled = true
 priority = 10
