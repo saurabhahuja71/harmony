@@ -3096,7 +3096,13 @@ fn apply_agent_event(app: &mut TuiApp, event: AgentEvent) -> bool {
                 &format!("[error] {clean}"),
                 Style::default().fg(THEME.error),
             );
-            if is_auth_provider_error(&message) {
+            if is_opencode_go_entitlement_error(&message) {
+                app.push_output(
+                    "Tip: /provider opencode for Zen free/pay-as-you-go models, or subscribe to OpenCode Go in the console.",
+                    Style::default().fg(THEME.warning),
+                );
+                app.status = "error".into();
+            } else if is_auth_provider_error(&message) {
                 let name = app.provider.clone();
                 if name != "unknown" && name != "router" {
                     if let Some(p) = app
@@ -4556,7 +4562,7 @@ async fn apply_live_provider(
     );
     match agent.list_models_for(name).await {
         Ok(models) if !models.is_empty() => {
-            // Prefer previously configured presets at the front of the live list.
+            // Prefer configured presets, then free/*-free models, then the rest.
             let preferred = app
                 .providers
                 .iter()
@@ -4567,6 +4573,13 @@ async fn apply_live_provider(
             for m in &preferred {
                 if models.iter().any(|x| x == m) && !ordered.iter().any(|x| x == m) {
                     ordered.push(m.clone());
+                }
+            }
+            if name.eq_ignore_ascii_case("opencode") {
+                for m in &models {
+                    if is_opencode_free_model(m) && !ordered.iter().any(|x| x == m) {
+                        ordered.push(m.clone());
+                    }
                 }
             }
             for m in &models {
@@ -4621,6 +4634,18 @@ async fn apply_live_provider(
         }
         Err(e) => {
             let err = e.to_string();
+            if is_opencode_go_entitlement_error(&err) {
+                app.push_output(
+                    &format!("Live probe failed for {name}: {err}"),
+                    Style::default().fg(THEME.error),
+                );
+                app.push_output(
+                    "This workspace has no OpenCode Go subscription (or that model is Go-only). Free models are on Zen: /provider opencode then /model. Subscribe at https://opencode.ai/console if you want Go.",
+                    Style::default().fg(THEME.warning),
+                );
+                app.status = "idle".into();
+                return Ok(());
+            }
             if is_auth_provider_error(&err) {
                 if let Some(p) = app
                     .providers
@@ -4659,6 +4684,9 @@ async fn apply_live_provider(
 
 fn is_auth_provider_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
+    if is_opencode_go_entitlement_error(err) {
+        return false;
+    }
     lower.contains("401")
         || lower.contains("unauthorized")
         || lower.contains("api_key_expired")
@@ -4667,6 +4695,21 @@ fn is_auth_provider_error(err: &str) -> bool {
         || lower.contains("authentication")
         || (lower.contains("expired") && lower.contains("key"))
         || lower.contains("invalid_api_key")
+}
+
+fn is_opencode_go_entitlement_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("doesn't have opencode go")
+        || lower.contains("does not have opencode go")
+        || lower.contains("opencode go subscription required")
+        || (lower.contains("403") && lower.contains("opencode go"))
+        || lower.contains("isn't included in opencode go")
+        || lower.contains("not included in opencode go")
+}
+
+fn is_opencode_free_model(model: &str) -> bool {
+    let lower = model.to_ascii_lowercase();
+    lower.contains("free") || lower == "big-pickle"
 }
 
 async fn apply_provider_key(

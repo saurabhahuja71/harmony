@@ -57,15 +57,41 @@ models = [
 enabled = true
 priority = 10
 
-# --- OpenCode Go / Zen (key from ~/.local/share/opencode/auth.json) ---
+# --- OpenCode Zen (pay-as-you-go + free catalog; key from OpenCode Console / auth.json) ---
+# Free models list here; OpenCode may still rate-limit free usage outside the OpenCode app.
 [[providers]]
 name = "opencode"
 kind = "openai_compatible"
-base_url = "https://opencode.ai/zen/go/v1"
+base_url = "https://opencode.ai/zen/v1"
 api_key_env = "OPENCODE_API_KEY"
-models = ["big-pickle", "gpt-5-nano", "minimax-m2.5"]
+models = [
+  "big-pickle",
+  "deepseek-v4.1-flash-free",
+  "mimo-v2.6-flash-free",
+  "hy4-flash-free",
+  "iceman-free",
+  "flint-v1.1-free",
+  "muse-ember-1.1-free",
+]
 enabled = true
 priority = 15
+
+# --- OpenCode Go (requires an active Go subscription on the workspace) ---
+[[providers]]
+name = "opencode-go"
+kind = "openai_compatible"
+base_url = "https://opencode.ai/zen/go/v1"
+api_key_env = "OPENCODE_API_KEY"
+models = [
+  "kimi-k3",
+  "glm-5.3-flash",
+  "glm-5.3",
+  "minimax-m3",
+  "qwen3.8-flash",
+  "deepseek-v4.1-flash",
+]
+enabled = true
+priority = 16
 
 # --- OpenAI ---
 [[providers]]

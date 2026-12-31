@@ -5,7 +5,7 @@ It combines a streaming LLM agent loop, safe file/shell tools, GitLab helpers, p
 sub-agents, SSH remote execution, MCP tools, and a ratatui TUI — all driven by TOML
 configuration.
 
-Current release: **v1.1.37** · [GitHub Releases](https://github.com/saurabhahuja71/harmony/releases)
+Current release: **v1.1.38** · [GitHub Releases](https://github.com/saurabhahuja71/harmony/releases)
 
 ## Architecture
 
@@ -106,16 +106,16 @@ mkdir -p ~/.local/bin
 mv harmony ~/.local/bin/harmony
 # ensure ~/.local/bin is on PATH
 
-harmony --version   # e.g. harmony 1.1.37
+harmony --version   # e.g. harmony 1.1.38
 
 # Or versioned tarball
-VERSION=1.1.37
+VERSION=1.1.38
 curl -fsSL -O \
   "https://github.com/saurabhahuja71/harmony/releases/download/v${VERSION}/harmony-${VERSION}-linux-x86_64.tar.gz"
 tar xzf "harmony-${VERSION}-linux-x86_64.tar.gz"
 install -m 755 harmony-linux-x86_64 ~/.local/bin/harmony
 
-# Later upgrades (after 1.1.37+ is installed):
+# Later upgrades (after 1.1.38+ is installed):
 harmony upgrade
 ```
 

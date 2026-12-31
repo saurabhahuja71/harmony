@@ -113,6 +113,24 @@ pub fn humanize_provider_error(raw: &str) -> String {
     {
         return "unauthorized — /key <provider> to replace the API key".into();
     }
+    if lower.contains("doesn't have opencode go")
+        || lower.contains("does not have opencode go")
+        || lower.contains("opencode go subscription")
+        || lower.contains("subscribe to opencode go")
+    {
+        return "no OpenCode Go on this workspace — /provider opencode (Zen free/pay-as-you-go) or subscribe at opencode.ai/console".into();
+    }
+    if lower.contains("isn't included in opencode go")
+        || lower.contains("not included in opencode go")
+    {
+        return "model not on OpenCode Go — /provider opencode for Zen/free models".into();
+    }
+    if lower.contains("freeusagelimit")
+        || lower.contains("free usage limit")
+        || lower.contains("free models work in opencode")
+    {
+        return "OpenCode free limit reached — use OpenCode app, wait, or subscribe to Go / add Zen credits".into();
+    }
     if lower.contains("x-opencode-session") {
         return "OpenCode session header missing (upgrade Harmony)".into();
     }
