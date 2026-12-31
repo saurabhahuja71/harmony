@@ -137,6 +137,17 @@ models = ["openai/gpt-4o", "deepseek/DeepSeek-R1", "meta/Meta-Llama-3.1-70B-Inst
 enabled = true
 priority = 50
 
+
+# --- Mistral ---
+[[providers]]
+name = "mistral"
+kind = "openai_compatible"
+base_url = "https://api.mistral.ai/v1"
+api_key_env = "MISTRAL_API_KEY"
+models = ["mistral-large-latest", "codestral-latest", "mistral-small-latest"]
+enabled = true
+priority = 48
+
 # --- Local Ollama ---
 [[providers]]
 name = "ollama"

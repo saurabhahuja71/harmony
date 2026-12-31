@@ -195,6 +195,11 @@ DeepSeek, Hugging Face, Groq, GitHub Models, and Ollama in one file. Providers w
 | `github-models` | `GITHUB_TOKEN` or `GH_TOKEN` | GitHub Models catalog |
 | `ollama` | (none) | local models |
 
+`oh` auto-imports keys it can find on this machine (OpenCode auth, Gemini/Mistral
+from your shell, OCI key file, `gh auth token` for GitHub Models, plus classic keys
+in Cline/Continue/.env files when present). Cursor and Grok *browser logins* are
+product OAuth — they are not portable API keys; Grok still works through OCI GenAI.
+
 In the TUI:
 
 1. `/provider` — pick a provider (ready ones first; others show “need key”)
