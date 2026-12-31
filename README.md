@@ -83,25 +83,34 @@ flowchart TB
 ### Prebuilt binary (Linux x86_64) — recommended
 
 Download the latest release from
-[GitHub Releases](https://github.com/saurabhahuja71/agentcode/releases):
+[GitHub Releases](https://github.com/saurabhahuja71/harmony/releases).
+Release assets are named `harmony-linux-x86_64` (binary) and
+`harmony-<version>-linux-x86_64.tar.gz` (tarball). There is no bare asset
+named `harmony`.
 
 ```bash
-# Binary
+# Binary (stable asset name on every release)
 curl -fsSL -o harmony \
-  https://github.com/saurabhahuja71/harmony/releases/latest/download/harmony
+  https://github.com/saurabhahuja71/harmony/releases/latest/download/harmony-linux-x86_64
 chmod +x harmony
-sudo mv harmony /usr/local/bin/
+mkdir -p ~/.local/bin
+mv harmony ~/.local/bin/harmony
+# ensure ~/.local/bin is on PATH
 
-# Or tarball + checksums
-curl -fsSL -O https://github.com/saurabhahuja71/harmony/releases/latest/download/harmony-linux-x86_64.tar.gz
-curl -fsSL -O https://github.com/saurabhahuja71/agentcode/releases/download/v1.1.0/SHA256SUMS
-sha256sum -c SHA256SUMS
-tar xzf harmony-linux-x86_64.tar.gz
-chmod +x harmony && sudo mv harmony /usr/local/bin/
+harmony --version   # e.g. harmony 1.1.32
 
-harmony --version   # harmony 1.1.0
-harmony init        # writes ~/.harmony/config.toml
+# Or versioned tarball (replace VERSION, e.g. 1.1.32)
+VERSION=1.1.32
+curl -fsSL -O \
+  "https://github.com/saurabhahuja71/harmony/releases/download/v${VERSION}/harmony-${VERSION}-linux-x86_64.tar.gz"
+tar xzf "harmony-${VERSION}-linux-x86_64.tar.gz"
+install -m 755 harmony-linux-x86_64 ~/.local/bin/harmony
 ```
+
+Behind an HTTP(S) proxy, keep `https_proxy` / `HTTPS_PROXY` set (curl uses them).
+GitHub release downloads redirect to `release-assets.githubusercontent.com`; if
+that host is blocked, download from a machine that can reach GitHub or copy the
+binary in another way.
 
 **Runtime:** Linux x86_64 (glibc). Optional: `git` (worktrees / git tools), `ssh` (remote tools).
 
@@ -110,11 +119,11 @@ harmony init        # writes ~/.harmony/config.toml
 **Requirements:** Rust 1.75+, `bash`, `git` (optional), `ssh` (for remote features)
 
 ```bash
-git clone https://github.com/saurabhahuja71/agentcode.git
-cd agentcode
+git clone https://github.com/saurabhahuja71/harmony.git
+cd harmony
 cargo build --release
-cargo install --path crates/harmony --bin harmony
-harmony init
+install -m 755 target/release/harmony ~/.local/bin/harmony
+harmony --version
 ```
 
 Config is written to `~/.harmony/config.toml`. See [`config.example.toml`](config.example.toml) for all options. Local stacks (Ollama / SGLang) are documented below and in that example file.
