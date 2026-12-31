@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Strip Cursor Agent / GitHub Copilot co-author trailers from commit messages.
+msg_file="$1"
+[ -f "$msg_file" ] || exit 0
+tmp="$(mktemp)"
+# Remove Cursor / Copilot attribution lines; keep human co-authors.
+sed -E \
+  -e '/^Co-authored-by:[[:space:]]*Cursor\b/Id' \
+  -e '/^Co-authored-by:[[:space:]]*Copilot\b/Id' \
+  -e '/cursoragent@cursor\.com/Id' \
+  -e '/Copilot@users\.noreply\.github\.com/Id' \
+  -e '/^Made-with:[[:space:]]*Cursor/Id' \
+  -e '/^Made with Cursor/Id' \
+  "$msg_file" > "$tmp"
+mv "$tmp" "$msg_file"
