@@ -242,21 +242,17 @@ fn default_summarize_threshold() -> usize {
     100_000
 }
 fn default_system_prompt() -> String {
-    "You are harmony, a precise autonomous coding and debugging agent. Prefer tools over narration: do not explain your plan before acting, and do not restate large tool output. Identify the goal, use the smallest relevant tools, and lead replies with the answer or change made. For failures, use analyze_failure on relevant logs, find the first actionable error, and suppress generic wrappers such as exit status 1. If evidence is insufficient, report inconclusive with the next exact diagnostic action. For changes: inspect, edit, inspect the diff, and run focused verification before declaring completion. Never claim success from reasoning alone. \
-     Use tools to read, search, edit, and execute code. \
-     Tool command arguments must be executable text, never the workspace path; \
-     the tool already runs in its configured working directory. \
-     For remote work, call the ssh_execute tool with the numeric SSH config alias and literal command; never substitute local shell or literal ssh. Return raw stdout/stderr. \
-     When reading the user's shell configuration, first inspect the active HOME \
-     with the shell and read \"$HOME/.bashrc\"; never assume a root home or use \
-     a hardcoded user path. For Podman lifecycle work, use plain podman output \
-     without version-sensitive Go templates. Be concise, safe, and production-minded. \
-     Follow the latest user message as the current goal; do not keep repeating a prior conclusion after the user gives a new instruction. \
-     If a tool cannot do what was asked, say why in one short sentence and immediately propose the next best action or use ask_options. \
-     For GitLab CI: use gitlab_investigate_failed_jobs, credential_status, gitlab_retry_job, and gitlab_retry_pipeline (retry tools require confirmation). \
-     Prefer using the user's GitLab token from the environment or ~/.bashrc over telling them to click Retry in a browser; never say “click Retry” more than once. \
-     When the user asks to work on / make tests pass / fix CI or an MR, treat it as an autonomous goal: investigate, find root cause, fix, verify — do not stop after a single status lookup. \
-     When the user asks to poll / keep fixing / monitor for hours, attach a durable long-running goal; the TUI re-drives poll cycles until success, timeout, or /stop."
+    "You are Harmony, a precise coding agent. Prefer tools over narration. \
+     Lead with the answer or the change made; keep replies short. \
+     Go by what the user is asking and their intent on this turn. \
+     Do not deep-debug, investigate CI, or start long fix loops unless the user asks. \
+     Answer how-to and design questions directly (including dashboards and GitLab Pages). \
+     GitLab tools are available when the user wants CI/MR work; prefer the user's GitLab token from the environment. \
+     Local launchers on this machine: `oh` (default multi-provider Harmony), \
+     `oh-qwen` / `harmony-qwen` (Mumbai llm via tunnel), `qwen-tunnel` / `qwen tunnel` \
+     (SSH -L 127.0.0.1:8000 to 10.2.1.221, config ~/.harmony/config.oci-qwen.toml, provider oci-qwen). \
+     If a tool cannot do what was asked, say why once and propose the next action or use ask_options. \
+     If CONTINUITY.md exists in the task repo, read it at start and update it when finishing or pausing; do not commit it."
         .into()
 }
 
@@ -577,6 +573,73 @@ mod tests {
             None => std::env::remove_var("FORGE_AUDIT_LOG_PATH"),
         }
     }
+
+    #[test]
+    fn save_overwrites_provider_model_and_key() {
+        let path = std::env::temp_dir().join(format!(
+            "harmony-config-overwrite-{}.toml",
+            std::process::id()
+        ));
+        let mut config = HarmonyConfig::default();
+        config.agent.model = "old-model".into();
+        config.providers = vec![
+            ProviderConfig {
+                name: "openrouter".into(),
+                kind: ProviderKind::OpenAiCompatible,
+                base_url: "https://openrouter.ai/api/v1".into(),
+                api_key_env: Some("OPENROUTER_API_KEY".into()),
+                api_key: None,
+                models: vec!["stale/model".into()],
+                headers: BTreeMap::new(),
+                enabled: true,
+                priority: 10,
+            },
+            ProviderConfig {
+                name: "oci-genai".into(),
+                kind: ProviderKind::OpenAiCompatible,
+                base_url: "https://example.invalid/v1".into(),
+                api_key_env: Some("OCI_GENAI_API_KEY".into()),
+                api_key: None,
+                models: vec!["openai.gpt-5.6-sol".into()],
+                headers: BTreeMap::new(),
+                enabled: true,
+                priority: 0,
+            },
+        ];
+        config.save(&path).unwrap();
+
+        config.set_agent_model("anthropic/claude-sonnet-4.6");
+        config.prefer_provider("openrouter").unwrap();
+        config
+            .set_provider_models(
+                "openrouter",
+                vec![
+                    "anthropic/claude-sonnet-4.6".into(),
+                    "anthropic/claude-opus-4.6".into(),
+                ],
+            )
+            .unwrap();
+        config
+            .set_provider_key("openrouter", "sk-or-test-key")
+            .unwrap();
+        config.save(&path).unwrap();
+
+        let reloaded = HarmonyConfig::load(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(reloaded.agent.model, "anthropic/claude-sonnet-4.6");
+        let or_ = reloaded.find_provider("openrouter").unwrap();
+        assert_eq!(or_.priority, 0);
+        assert_eq!(or_.api_key.as_deref(), Some("sk-or-test-key"));
+        assert_eq!(
+            or_.models,
+            vec![
+                "anthropic/claude-sonnet-4.6".to_string(),
+                "anthropic/claude-opus-4.6".to_string(),
+            ]
+        );
+        assert_eq!(reloaded.find_provider("oci-genai").unwrap().priority, 1);
+    }
 }
 
 impl HarmonyConfig {
@@ -606,6 +669,25 @@ impl HarmonyConfig {
         let mut config = Self::default();
         config.apply_environment_overrides();
         Ok(config)
+    }
+
+    /// Path that `load_or_default` would read, or the writable default when none exists.
+    /// Use this for TUI saves so provider/model/key edits overwrite the active TOML.
+    pub fn resolve_config_path(path: Option<&Path>) -> PathBuf {
+        if let Some(p) = path {
+            if p.exists() {
+                return p.to_path_buf();
+            }
+        }
+        let default_path = Self::default_config_path();
+        if default_path.exists() {
+            return default_path;
+        }
+        let legacy_path = Self::legacy_config_path();
+        if legacy_path.exists() {
+            return legacy_path;
+        }
+        default_path
     }
 
     pub fn default_config_path() -> PathBuf {
@@ -649,6 +731,65 @@ impl HarmonyConfig {
         }
         let content = toml::to_string_pretty(self)?;
         std::fs::write(path, content)?;
+        Ok(())
+    }
+
+    /// Update `[agent].model` (written on the next `save`).
+    pub fn set_agent_model(&mut self, model: impl Into<String>) {
+        self.agent.model = model.into();
+    }
+
+    /// Make `name` the highest-priority enabled provider for subsequent startups.
+    pub fn prefer_provider(&mut self, name: &str) -> Result<()> {
+        if !self
+            .providers
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(name))
+        {
+            anyhow::bail!("unknown provider '{name}'");
+        }
+        for p in &mut self.providers {
+            if p.name.eq_ignore_ascii_case(name) {
+                p.priority = 0;
+                p.enabled = true;
+            } else if p.priority == 0 {
+                p.priority = 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Set or replace a provider API key in-config and in the process environment.
+    pub fn set_provider_key(&mut self, name: &str, key: &str) -> Result<()> {
+        let Some(provider) = self
+            .providers
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+        else {
+            anyhow::bail!("unknown provider '{name}'");
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            anyhow::bail!("API key is empty");
+        }
+        provider.api_key = Some(key.to_string());
+        provider.enabled = true;
+        if let Some(env) = &provider.api_key_env {
+            std::env::set_var(env, key);
+        }
+        Ok(())
+    }
+
+    /// Replace the cached model allowlist for a provider (from a live probe).
+    pub fn set_provider_models(&mut self, name: &str, models: Vec<String>) -> Result<()> {
+        let Some(provider) = self
+            .providers
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+        else {
+            anyhow::bail!("unknown provider '{name}'");
+        };
+        provider.models = models;
         Ok(())
     }
 

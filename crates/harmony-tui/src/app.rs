@@ -12,12 +12,12 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{
-        Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation,
-        ScrollbarState, Wrap,
+        Block, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar,
+        ScrollbarOrientation, ScrollbarState, Wrap,
     },
     Frame,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io;
 use std::time::Instant;
@@ -938,6 +938,33 @@ pub struct ProviderInfo {
     pub api_key_env: Option<String>,
 }
 
+/// Live config handle so `/provider`, `/model`, and `/key` can rewrite the TOML.
+#[derive(Clone)]
+pub struct ConfigEditor {
+    pub path: std::path::PathBuf,
+    pub config: std::sync::Arc<std::sync::RwLock<harmony_config::HarmonyConfig>>,
+}
+
+impl ConfigEditor {
+    pub fn save(&self) -> anyhow::Result<()> {
+        let cfg = self.config.read().map_err(|e| anyhow::anyhow!("{e}"))?;
+        cfg.save(&self.path)?;
+        Ok(())
+    }
+
+    pub fn refresh_provider_ready(&self, providers: &mut [ProviderInfo]) {
+        if let Ok(cfg) = self.config.read() {
+            for p in providers.iter_mut() {
+                if let Some(pc) = cfg.find_provider(&p.name) {
+                    p.ready = harmony_config::provider_credentials_ready(pc);
+                    p.models = pc.models.clone();
+                    p.api_key_env = pc.api_key_env.clone();
+                }
+            }
+        }
+    }
+}
+
 pub struct TuiApp {
     pub input: String,
     /// Plain-text output log rendered with word wrap.
@@ -961,6 +988,9 @@ pub struct TuiApp {
     model_picker_original: Option<String>,
     model_picker_index: usize,
     provider_picker_index: usize,
+    /// When set, the next submitted line (non-slash) is stored as this provider's API key.
+    awaiting_key_for: Option<String>,
+    config_editor: Option<ConfigEditor>,
 
     // NEW FIELDS FOR TEXT SELECTION AND MOUSE
     pub last_output_area: std::cell::Cell<Rect>,
@@ -1009,6 +1039,13 @@ pub struct TuiApp {
     total_cost: f64,
     side_area: Cell<Rect>,
     options_area: Cell<Rect>,
+    /// Hit-test rect for the model picker popup (including border).
+    model_picker_area: Cell<Rect>,
+    /// Hit-test rect for the provider picker popup (including border).
+    provider_picker_area: Cell<Rect>,
+    /// Scroll/selection state so ↑/↓ and clicks stay in sync with the visible window.
+    model_list_state: RefCell<ListState>,
+    provider_list_state: RefCell<ListState>,
     /// When set, the event loop auto-starts the next long-running poll cycle.
     next_poll_at: Option<Instant>,
 }
@@ -1062,6 +1099,8 @@ impl TuiApp {
             model_picker_original: None,
             model_picker_index,
             provider_picker_index: 0,
+            awaiting_key_for: None,
+            config_editor: None,
             last_output_area: std::cell::Cell::new(Rect::default()),
             workspace_area: std::cell::Cell::new(Rect::default()),
             selection: None,
@@ -1101,6 +1140,10 @@ impl TuiApp {
             total_cost: 0.0,
             side_area: std::cell::Cell::new(Rect::default()),
             options_area: std::cell::Cell::new(Rect::default()),
+            model_picker_area: Cell::new(Rect::default()),
+            provider_picker_area: Cell::new(Rect::default()),
+            model_list_state: RefCell::new(ListState::default()),
+            provider_list_state: RefCell::new(ListState::default()),
             next_poll_at: None,
         }
     }
@@ -1959,6 +2002,9 @@ impl TuiApp {
             .position(|p| p.name.eq_ignore_ascii_case(&self.provider))
             .unwrap_or(0);
         self.show_provider_picker = true;
+        if let Ok(mut state) = self.provider_list_state.try_borrow_mut() {
+            state.select(Some(self.provider_picker_index));
+        }
         true
     }
 
@@ -1976,6 +2022,9 @@ impl TuiApp {
         let len = self.providers.len() as isize;
         let next = (self.provider_picker_index as isize + delta).rem_euclid(len) as usize;
         self.provider_picker_index = next;
+        if let Ok(mut state) = self.provider_list_state.try_borrow_mut() {
+            state.select(Some(next));
+        }
         Some(self.providers[next].name.clone())
     }
 
@@ -1992,6 +2041,10 @@ impl TuiApp {
         self.model_picker_index = self.current_model_index();
         self.show_model_picker = true;
         self.show_help = false;
+        if let Ok(mut state) = self.model_list_state.try_borrow_mut() {
+            state.select(Some(self.model_picker_index));
+            *state.offset_mut() = 0;
+        }
         true
     }
 
@@ -2011,7 +2064,30 @@ impl TuiApp {
         let len = self.available_models.len() as isize;
         let next = (self.model_picker_index as isize + delta).rem_euclid(len) as usize;
         self.model_picker_index = next;
+        if let Ok(mut state) = self.model_list_state.try_borrow_mut() {
+            state.select(Some(next));
+        }
         Some(self.available_models[next].clone())
+    }
+
+    fn picker_click_index(area: Rect, column: u16, row: u16, offset: usize, len: usize) -> Option<usize> {
+        if len == 0 || area.width == 0 || area.height < 3 {
+            return None;
+        }
+        if column < area.x
+            || column >= area.x.saturating_add(area.width)
+            || row <= area.y
+            || row >= area.y.saturating_add(area.height).saturating_sub(1)
+        {
+            return None;
+        }
+        let visible_row = (row - area.y - 1) as usize;
+        let idx = offset.saturating_add(visible_row);
+        if idx < len {
+            Some(idx)
+        } else {
+            None
+        }
     }
 
     pub fn selected_picker_model(&self) -> Option<String> {
@@ -2566,8 +2642,10 @@ impl TuiApp {
         let help_area = centered_rect(60, 70, area);
         let help_text = vec![
             "/help      - Show this help",
-            "/provider  - Choose LLM provider (or /provider <name>)",
-            "/model     - Open model picker (or /model <name>)",
+            "/provider  - Choose LLM provider (live probe + save)",
+            "/model     - Open model picker (live list when probed)",
+            "/key       - Set/replace API key (/key opencode) then paste; overwrites TOML",
+            "/probe     - Probe live models (/probe or /probe openrouter)",
             "/mode      - Set permission mode (/mode ask|allow|plan)",
             "/tools     - List available tools",
             "/new       - Start a fresh session",
@@ -2585,6 +2663,8 @@ impl TuiApp {
             "/stop      - Cancel long-running poll/fix loop",
             "/quit      - Exit",
             "/exit      - Exit",
+            "",
+            "Shell launchers: oh (multi-provider), oh-qwen / qwen-tunnel (Mumbai :8000)",
         ];
         let items: Vec<ListItem> = help_text.iter().map(|s| ListItem::new(*s)).collect();
         let help = List::new(items).block(
@@ -2629,17 +2709,24 @@ impl TuiApp {
             .collect();
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(" Providers · ↑/↓ · Enter select · Esc cancel ")
+            .title(" Providers · ↑/↓/wheel · Enter · Esc · click ")
             .border_style(Style::default().fg(THEME.text_accent))
             .style(Style::default().bg(THEME.surface));
         let list = List::new(items).block(block);
         let popup = centered_rect(60, 50, area);
+        self.provider_picker_area.set(popup);
         frame.render_widget(Clear, popup);
-        frame.render_widget(list, popup);
+        if let Ok(mut state) = self.provider_list_state.try_borrow_mut() {
+            state.select(Some(self.provider_picker_index));
+            frame.render_stateful_widget(list, popup, &mut state);
+        } else {
+            frame.render_widget(list, popup);
+        }
     }
 
     fn render_model_picker(&self, frame: &mut Frame, area: Rect) {
-        let picker_area = centered_rect(50, 40, area);
+        let picker_area = centered_rect(60, 55, area);
+        self.model_picker_area.set(picker_area);
         let items: Vec<ListItem> = self
             .available_models
             .iter()
@@ -2661,17 +2748,31 @@ impl TuiApp {
             })
             .collect();
         let title = match &self.provider_filter {
-            Some(p) => format!(" Models · {p} (↑/↓ Enter apply, Esc cancel) "),
-            None => " Select Model (↑/↓ or Tab, Enter apply, Esc cancel) ".into(),
+            Some(p) => format!(
+                " Models · {p} · {}/{} · ↑/↓/wheel · Enter · Esc · click ",
+                self.model_picker_index + 1,
+                self.available_models.len()
+            ),
+            None => format!(
+                " Models · {}/{} · ↑/↓/wheel · Enter · Esc · click ",
+                self.model_picker_index + 1,
+                self.available_models.len()
+            ),
         };
         let picker = List::new(items).block(
             Block::default()
                 .borders(Borders::ALL)
                 .title(title)
+                .border_style(Style::default().fg(THEME.text_accent))
                 .style(Style::default().bg(THEME.surface)),
         );
         frame.render_widget(Clear, picker_area);
-        frame.render_widget(picker, picker_area);
+        if let Ok(mut state) = self.model_list_state.try_borrow_mut() {
+            state.select(Some(self.model_picker_index));
+            frame.render_stateful_widget(picker, picker_area, &mut state);
+        } else {
+            frame.render_widget(picker, picker_area);
+        }
     }
 
     fn toggle_todo_panel(&mut self) {
@@ -2989,7 +3090,7 @@ fn apply_agent_event(app: &mut TuiApp, event: AgentEvent) -> bool {
         AgentEvent::Error { message } => {
             app.end_stream();
             let clean = if message.to_ascii_lowercase().contains("rate limited") {
-                message
+                message.clone()
             } else {
                 humanize_provider_error(&message)
             };
@@ -2997,7 +3098,36 @@ fn apply_agent_event(app: &mut TuiApp, event: AgentEvent) -> bool {
                 &format!("[error] {clean}"),
                 Style::default().fg(THEME.error),
             );
-            app.status = "error".into();
+            if is_opencode_go_entitlement_error(&message) {
+                app.push_output(
+                    "Tip: /provider opencode for Zen free/pay-as-you-go models, or subscribe to OpenCode Go in the console.",
+                    Style::default().fg(THEME.warning),
+                );
+                app.status = "error".into();
+            } else if is_auth_provider_error(&message) {
+                let name = app.provider.clone();
+                if name != "unknown" && name != "router" {
+                    if let Some(p) = app
+                        .providers
+                        .iter_mut()
+                        .find(|p| p.name.eq_ignore_ascii_case(&name))
+                    {
+                        p.ready = false;
+                    }
+                    app.awaiting_key_for = Some(name.clone());
+                    app.status = format!("paste new API key for {name}, then Enter");
+                    app.push_output(
+                        &format!(
+                            "Paste a new API key for '{name}' now (or /key {name} <secret>). Esc cancels."
+                        ),
+                        Style::default().fg(THEME.warning),
+                    );
+                } else {
+                    app.status = "error".into();
+                }
+            } else {
+                app.status = "error".into();
+            }
         }
         AgentEvent::TokenUsage {
             prompt,
@@ -3223,6 +3353,7 @@ pub async fn run_tui(
     skill_loader: std::sync::Arc<harmony_tool::SkillLoader>,
     available_models: Vec<String>,
     providers: Vec<ProviderInfo>,
+    config_editor: Option<ConfigEditor>,
 ) -> Result<()> {
     use crossterm::{
         event::{
@@ -3243,7 +3374,11 @@ pub async fn run_tui(
     terminal.clear()?;
 
     let mut app = TuiApp::new(session, available_models, providers);
+    app.config_editor = config_editor;
     app.provider = agent.provider_name();
+    if let Some(pref) = agent.preferred_provider() {
+        app.provider = pref;
+    }
     app.context_window = agent.context_window();
     app.permission_mode = agent.permission_mode();
     app.restrict_to_workspace = agent.restrict_to_workspace();
@@ -3363,6 +3498,75 @@ pub async fn run_tui(
 
                         if let Event::Mouse(mouse_event) = event {
                             if app.mouse_enabled {
+                                // Provider / model pickers own the mouse while open.
+                                if app.show_provider_picker {
+                                    let area = app.provider_picker_area.get();
+                                    match mouse_event.kind {
+                                        crossterm::event::MouseEventKind::ScrollUp => {
+                                            let _ = app.move_provider_picker(-1);
+                                        }
+                                        crossterm::event::MouseEventKind::ScrollDown => {
+                                            let _ = app.move_provider_picker(1);
+                                        }
+                                        crossterm::event::MouseEventKind::Down(
+                                            crossterm::event::MouseButton::Left,
+                                        ) => {
+                                            let offset = app
+                                                .provider_list_state
+                                                .borrow()
+                                                .offset();
+                                            if let Some(idx) = TuiApp::picker_click_index(
+                                                area,
+                                                mouse_event.column,
+                                                mouse_event.row,
+                                                offset,
+                                                app.providers.len(),
+                                            ) {
+                                                app.provider_picker_index = idx;
+                                                if let Ok(mut state) =
+                                                    app.provider_list_state.try_borrow_mut()
+                                                {
+                                                    state.select(Some(idx));
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    continue;
+                                }
+                                if app.show_model_picker {
+                                    let area = app.model_picker_area.get();
+                                    match mouse_event.kind {
+                                        crossterm::event::MouseEventKind::ScrollUp => {
+                                            let _ = app.move_model_picker(-1);
+                                        }
+                                        crossterm::event::MouseEventKind::ScrollDown => {
+                                            let _ = app.move_model_picker(1);
+                                        }
+                                        crossterm::event::MouseEventKind::Down(
+                                            crossterm::event::MouseButton::Left,
+                                        ) => {
+                                            let offset =
+                                                app.model_list_state.borrow().offset();
+                                            if let Some(idx) = TuiApp::picker_click_index(
+                                                area,
+                                                mouse_event.column,
+                                                mouse_event.row,
+                                                offset,
+                                                app.available_models.len(),
+                                            ) {
+                                                app.model_picker_index = idx;
+                                                if let Ok(mut state) =
+                                                    app.model_list_state.try_borrow_mut()
+                                                {
+                                                    state.select(Some(idx));
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    continue;
+                                }
                                 match mouse_event.kind {
                                     crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
                                         // Workspace path bar: select like output (copy full path on release).
@@ -3571,10 +3775,13 @@ pub async fn run_tui(
                 continue;
             }
 
-                        // Terminals commonly report Shift+Tab as BackTab.
-                        if key.code == KeyCode::BackTab
-                            || (key.code == KeyCode::Tab
-                                && key.modifiers.contains(KeyModifiers::SHIFT))
+                        // Shift+Tab cycles permission only when no picker is open.
+                        // Pickers need Tab/BackTab for list navigation.
+                        if !app.show_provider_picker
+                            && !app.show_model_picker
+                            && (key.code == KeyCode::BackTab
+                                || (key.code == KeyCode::Tab
+                                    && key.modifiers.contains(KeyModifiers::SHIFT)))
                         {
                             app.cycle_permission(&agent);
                             continue;
@@ -3592,26 +3799,19 @@ pub async fn run_tui(
                                 }
                                 KeyCode::Enter => {
                                     if let Some(p) = app.provider_picker_selected().cloned() {
-                                        match app.select_provider(&p.name) {
-                                            Ok(msg) => {
-                                                let model = app.model.clone();
-                                                set_model(&agent, session, &mut app, model);
-                                                let style = if msg.contains("needs env") {
-                                                    Style::default().fg(THEME.warning)
-                                                } else {
-                                                    Style::default().fg(THEME.warning)
-                                                };
-                                                app.push_output(&msg, style);
-                                            }
-                                            Err(e) => {
-                                                app.push_output(
-                                                    &e,
-                                                    Style::default().fg(THEME.error),
-                                                );
-                                            }
+                                        app.close_provider_picker();
+                                        if let Err(e) =
+                                            apply_live_provider(&mut app, session, &agent, &p.name)
+                                                .await
+                                        {
+                                            app.push_output(
+                                                &e,
+                                                Style::default().fg(THEME.error),
+                                            );
                                         }
+                                    } else {
+                                        app.close_provider_picker();
                                     }
-                                    app.close_provider_picker();
                                     continue;
                                 }
                                 KeyCode::Esc => {
@@ -3635,8 +3835,13 @@ pub async fn run_tui(
                                 KeyCode::Enter => {
                                     if let Some(model) = app.selected_picker_model() {
                                         set_model(&agent, session, &mut app, model.clone());
+                                        let provider = agent
+                                            .preferred_provider()
+                                            .unwrap_or_else(|| app.provider.clone());
+                                        persist_selection(&mut app, &agent, &provider, &model)
+                                            .await;
                                         app.push_output(
-                                            &format!("Model set to {model}"),
+                                            &format!("Model set to {model} (saved)"),
                                             Style::default().fg(THEME.warning),
                                         );
                                     }
@@ -4068,6 +4273,28 @@ pub async fn run_tui(
                                     continue;
                                 }
 
+                                // Pasted API key after /key <provider> or a not-ready /provider pick.
+                                // Do not push the secret into input history.
+                                if let Some(name) = app.awaiting_key_for.clone() {
+                                    if !input.starts_with('/') {
+                                        if let Err(e) = apply_provider_key(
+                                            &mut app,
+                                            session,
+                                            &agent,
+                                            &name,
+                                            &input,
+                                        )
+                                        .await
+                                        {
+                                            app.push_output(
+                                                &e,
+                                                Style::default().fg(THEME.error),
+                                            );
+                                        }
+                                        continue;
+                                    }
+                                }
+
                                 app.push_history(&input);
 
                                 // Slash commands always run immediately — never queue
@@ -4143,6 +4370,14 @@ pub async fn run_tui(
                                 }
                             }
                             KeyCode::Esc => {
+                                if app.awaiting_key_for.take().is_some() {
+                                    app.status = "idle".into();
+                                    app.push_output(
+                                        "Cancelled API key entry.",
+                                        Style::default().fg(THEME.text_muted),
+                                    );
+                                    continue;
+                                }
                                 if in_flight.is_some() {
                                     if let Some(running) = in_flight.take() {
                                         finish_inflight(
@@ -4258,6 +4493,256 @@ pub async fn run_tui(
     Ok(())
 }
 
+async fn persist_selection(app: &mut TuiApp, agent: &Agent, provider: &str, model: &str) {
+    agent.set_preferred_provider(Some(provider));
+    agent.set_model(model.to_string());
+    app.provider = provider.to_string();
+    app.model = model.to_string();
+    if let Some(editor) = app.config_editor.clone() {
+        if let Ok(mut cfg) = editor.config.write() {
+            cfg.set_agent_model(model);
+            let _ = cfg.prefer_provider(provider);
+            // Keep the chosen model first in the provider allowlist, then the live probe list.
+            let mut models = app.available_models.clone();
+            if !models.iter().any(|m| m == model) {
+                models.insert(0, model.to_string());
+            } else if let Some(idx) = models.iter().position(|m| m == model) {
+                models.swap(0, idx);
+            }
+            let _ = cfg.set_provider_models(provider, models);
+        }
+        match editor.save() {
+            Ok(()) => app.push_output(
+                &format!("Saved provider/model to {}", editor.path.display()),
+                Style::default().fg(THEME.text_muted),
+            ),
+            Err(e) => app.push_output(
+                &format!("Could not save config: {e}"),
+                Style::default().fg(THEME.error),
+            ),
+        }
+    } else {
+        app.push_output(
+            "Provider/model updated for this session only (no writable config path).",
+            Style::default().fg(THEME.warning),
+        );
+    }
+}
+
+async fn apply_live_provider(
+    app: &mut TuiApp,
+    session: &mut Session,
+    agent: &std::sync::Arc<Agent>,
+    name: &str,
+) -> Result<(), String> {
+    let msg = app.select_provider(name)?;
+    agent.set_preferred_provider(Some(name));
+    app.push_output(&msg, Style::default().fg(THEME.warning));
+
+    if !app
+        .providers
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(name))
+        .map(|p| p.ready)
+        .unwrap_or(false)
+    {
+        app.awaiting_key_for = Some(name.to_string());
+        app.status = format!("paste API key for {name}, then Enter");
+        app.push_output(
+            &format!(
+                "Provider '{name}' needs a key. Paste it now (or /key {name} <secret>). It will be written to the config TOML."
+            ),
+            Style::default().fg(THEME.warning),
+        );
+        return Ok(());
+    }
+
+    app.status = format!("probing live models on {name}…");
+    app.push_output(
+        &format!("Probing live models on {name}…"),
+        Style::default().fg(THEME.text_muted),
+    );
+    match agent.list_models_for(name).await {
+        Ok(models) if !models.is_empty() => {
+            // Prefer configured presets, then free/*-free models, then the rest.
+            let preferred = app
+                .providers
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(name))
+                .map(|p| p.models.clone())
+                .unwrap_or_default();
+            let mut ordered = Vec::new();
+            for m in &preferred {
+                if models.iter().any(|x| x == m) && !ordered.iter().any(|x| x == m) {
+                    ordered.push(m.clone());
+                }
+            }
+            if name.eq_ignore_ascii_case("opencode") {
+                for m in &models {
+                    if is_opencode_free_model(m) && !ordered.iter().any(|x| x == m) {
+                        ordered.push(m.clone());
+                    }
+                }
+            }
+            for m in &models {
+                if !ordered.iter().any(|x| x == m) {
+                    ordered.push(m.clone());
+                }
+            }
+            app.available_models = ordered.clone();
+            app.provider_filter = Some(name.to_string());
+            app.all_models = {
+                let mut all = app.all_models.clone();
+                for m in &ordered {
+                    if !all.iter().any(|x| x == m) {
+                        all.push(m.clone());
+                    }
+                }
+                all
+            };
+            if let Some(p) = app
+                .providers
+                .iter_mut()
+                .find(|p| p.name.eq_ignore_ascii_case(name))
+            {
+                p.models = ordered.clone();
+                p.ready = true;
+            }
+            let pick = if ordered.iter().any(|m| m == &app.model) {
+                app.model.clone()
+            } else {
+                ordered[0].clone()
+            };
+            set_model(agent, session, app, pick.clone());
+            persist_selection(app, agent, name, &pick).await;
+            app.push_output(
+                &format!(
+                    "Live models on {name}: {} (showing {}). ↑/↓ or mouse wheel to browse, Enter to save.",
+                    ordered.len(),
+                    pick
+                ),
+                Style::default().fg(THEME.warning),
+            );
+            let _ = app.open_model_picker();
+        }
+        Ok(_) => {
+            let model = app.model.clone();
+            set_model(agent, session, app, model.clone());
+            persist_selection(app, agent, name, &model).await;
+            app.push_output(
+                &format!("Provider '{name}' ready but returned no model list; using {model}"),
+                Style::default().fg(THEME.warning),
+            );
+        }
+        Err(e) => {
+            let err = e.to_string();
+            if is_opencode_go_entitlement_error(&err) {
+                app.push_output(
+                    &format!("Live probe failed for {name}: {err}"),
+                    Style::default().fg(THEME.error),
+                );
+                app.push_output(
+                    "This workspace has no OpenCode Go subscription (or that model is Go-only). Free models are on Zen: /provider opencode then /model. Subscribe at https://opencode.ai/console if you want Go.",
+                    Style::default().fg(THEME.warning),
+                );
+                app.status = "idle".into();
+                return Ok(());
+            }
+            if is_auth_provider_error(&err) {
+                if let Some(p) = app
+                    .providers
+                    .iter_mut()
+                    .find(|p| p.name.eq_ignore_ascii_case(name))
+                {
+                    p.ready = false;
+                }
+                app.awaiting_key_for = Some(name.to_string());
+                app.status = format!("paste new API key for {name}, then Enter");
+                app.push_output(
+                    &format!("Live probe failed for {name}: {err}"),
+                    Style::default().fg(THEME.error),
+                );
+                app.push_output(
+                    &format!(
+                        "API key looks invalid or expired. Paste a new key for '{name}' now (or /key {name} <secret>). It will overwrite the config TOML. Esc cancels."
+                    ),
+                    Style::default().fg(THEME.warning),
+                );
+                return Ok(());
+            }
+            let model = app.model.clone();
+            set_model(agent, session, app, model);
+            app.push_output(
+                &format!(
+                    "Live probe failed for {name}: {err}. Using configured models. /key {name} to replace the API key."
+                ),
+                Style::default().fg(THEME.error),
+            );
+        }
+    }
+    app.status = "idle".into();
+    Ok(())
+}
+
+fn is_auth_provider_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    if is_opencode_go_entitlement_error(err) {
+        return false;
+    }
+    lower.contains("401")
+        || lower.contains("unauthorized")
+        || lower.contains("api_key_expired")
+        || lower.contains("invalid api key")
+        || lower.contains("incorrect api key")
+        || lower.contains("authentication")
+        || (lower.contains("expired") && lower.contains("key"))
+        || lower.contains("invalid_api_key")
+}
+
+fn is_opencode_go_entitlement_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("doesn't have opencode go")
+        || lower.contains("does not have opencode go")
+        || lower.contains("opencode go subscription required")
+        || (lower.contains("403") && lower.contains("opencode go"))
+        || lower.contains("isn't included in opencode go")
+        || lower.contains("not included in opencode go")
+}
+
+fn is_opencode_free_model(model: &str) -> bool {
+    let lower = model.to_ascii_lowercase();
+    lower.contains("free") || lower == "big-pickle"
+}
+
+async fn apply_provider_key(
+    app: &mut TuiApp,
+    session: &mut Session,
+    agent: &std::sync::Arc<Agent>,
+    name: &str,
+    key: &str,
+) -> Result<(), String> {
+    let editor = app
+        .config_editor
+        .clone()
+        .ok_or_else(|| "No writable config path (restart with a user config).".to_string())?;
+    {
+        let mut cfg = editor
+            .config
+            .write()
+            .map_err(|e| format!("config lock: {e}"))?;
+        cfg.set_provider_key(name, key).map_err(|e| e.to_string())?;
+        agent.reload_providers(&cfg);
+    }
+    editor.save().map_err(|e| e.to_string())?;
+    editor.refresh_provider_ready(&mut app.providers);
+    app.awaiting_key_for = None;
+    app.push_output(
+        &format!("API key saved for {name} → {}", editor.path.display()),
+        Style::default().fg(THEME.warning),
+    );
+    apply_live_provider(app, session, agent, name).await
+}
+
 async fn handle_slash_command(
     input: &str,
     app: &mut TuiApp,
@@ -4279,15 +4764,8 @@ async fn handle_slash_command(
         }
         SlashCommand::Provider(args) => {
             if let Some(name) = args {
-                match app.select_provider(&name) {
-                    Ok(msg) => {
-                        let model = app.model.clone();
-                        set_model(&agent, session, app, model);
-                        app.push_output(&msg, Style::default().fg(THEME.warning));
-                    }
-                    Err(e) => {
-                        app.push_output(&e, Style::default().fg(THEME.error));
-                    }
+                if let Err(e) = apply_live_provider(app, session, &agent, &name).await {
+                    app.push_output(&e, Style::default().fg(THEME.error));
                 }
             } else if app.open_provider_picker() {
                 app.status = format!(
@@ -4302,39 +4780,114 @@ async fn handle_slash_command(
                 );
             }
         }
+        SlashCommand::Key(provider, key) => {
+            let Some(name) = provider else {
+                app.push_output(
+                    "Usage: /key <provider> <api-key>   or   /key <provider>  then paste the key",
+                    Style::default().fg(THEME.error),
+                );
+                return Ok(CommandOutcome::Continue);
+            };
+            if let Some(secret) = key {
+                if let Err(e) = apply_provider_key(app, session, &agent, &name, &secret).await {
+                    app.push_output(&e, Style::default().fg(THEME.error));
+                }
+            } else {
+                app.awaiting_key_for = Some(name.clone());
+                app.status = format!("paste API key for {name}, then Enter");
+                app.push_output(
+                    &format!("Paste the API key for '{name}' and press Enter. It will overwrite the config TOML."),
+                    Style::default().fg(THEME.warning),
+                );
+            }
+        }
+        SlashCommand::Probe(provider) => {
+            if let Some(name) = provider {
+                if let Err(e) = apply_live_provider(app, session, &agent, &name).await {
+                    app.push_output(&e, Style::default().fg(THEME.error));
+                }
+            } else {
+                app.status = "probing all providers…".into();
+                app.push_output(
+                    "Probing live models across all loaded providers…",
+                    Style::default().fg(THEME.text_muted),
+                );
+                let results = agent.probe_all_models().await;
+                let mut summary = Vec::new();
+                for (name, result) in results {
+                    match result {
+                        Ok(models) => {
+                            if let Some(p) = app
+                                .providers
+                                .iter_mut()
+                                .find(|p| p.name.eq_ignore_ascii_case(&name))
+                            {
+                                p.models = models.clone();
+                                p.ready = true;
+                            }
+                            if let Some(editor) = &app.config_editor {
+                                if let Ok(mut cfg) = editor.config.write() {
+                                    let _ = cfg.set_provider_models(&name, models.clone());
+                                }
+                            }
+                            summary.push(format!("{name}: {} models", models.len()));
+                        }
+                        Err(e) => summary.push(format!("{name}: error ({e})")),
+                    }
+                }
+                if let Some(editor) = &app.config_editor {
+                    let _ = editor.save();
+                }
+                app.push_output(&summary.join(" · "), Style::default().fg(THEME.warning));
+                app.status = "idle".into();
+            }
+        }
         SlashCommand::Model(args) => {
             if let Some(model) = args {
-                if !app.available_models.is_empty()
-                    && !app.available_models.iter().any(|m| m == &model)
-                {
-                    app.push_output(
-                        &format!(
-                            "Unknown model '{model}'. Available: {}",
-                            app.available_models.join(", ")
-                        ),
-                        Style::default().fg(THEME.error),
+                // Allow typing any live model id even if not yet in the cached list.
+                set_model(&agent, session, app, model.clone());
+                let provider = agent
+                    .preferred_provider()
+                    .unwrap_or_else(|| app.provider.clone());
+                persist_selection(app, &agent, &provider, &model).await;
+                app.push_output(
+                    &format!("Model set to {model} (saved)"),
+                    Style::default().fg(THEME.warning),
+                );
+            } else {
+                // Refresh live list for the active/preferred provider before opening picker.
+                let name = agent
+                    .preferred_provider()
+                    .or_else(|| {
+                        app.providers
+                            .iter()
+                            .find(|p| p.name.eq_ignore_ascii_case(&app.provider))
+                            .map(|p| p.name.clone())
+                    })
+                    .unwrap_or_else(|| app.provider.clone());
+                if name != "unknown" && name != "router" {
+                    if let Ok(models) = agent.list_models_for(&name).await {
+                        if !models.is_empty() {
+                            app.available_models = models;
+                            app.apply_provider_filter(Some(name));
+                        }
+                    }
+                }
+                if app.open_model_picker() {
+                    app.status = format!(
+                        "select model ({}/{})",
+                        app.model_picker_index + 1,
+                        app.available_models.len()
                     );
                 } else {
-                    set_model(&agent, session, app, model.clone());
                     app.push_output(
-                        &format!("Model set to {model}"),
+                        &format!(
+                            "Current model: {}. No alternate models are configured for this session.",
+                            app.model
+                        ),
                         Style::default().fg(THEME.warning),
                     );
                 }
-            } else if app.open_model_picker() {
-                app.status = format!(
-                    "select model ({}/{})",
-                    app.model_picker_index + 1,
-                    app.available_models.len()
-                );
-            } else {
-                app.push_output(
-                    &format!(
-                        "Current model: {}. No alternate models are configured for this session.",
-                        app.model
-                    ),
-                    Style::default().fg(THEME.warning),
-                );
             }
         }
         SlashCommand::Mode(args) => {

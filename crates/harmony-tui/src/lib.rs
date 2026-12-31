@@ -3,4 +3,4 @@ pub mod commands;
 pub mod theme;
 pub mod tool_display;
 
-pub use app::{run_tui, ProviderInfo, TuiApp};
+pub use app::{run_tui, ConfigEditor, ProviderInfo, TuiApp};

@@ -77,6 +77,8 @@ pub struct ChatRequest {
     pub temperature: f32,
     pub max_tokens: u32,
     pub stream: bool,
+    /// Stable conversation id for providers that require it (e.g. OpenCode Go `x-opencode-session`).
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -140,4 +142,10 @@ pub trait LlmProvider: Send + Sync {
         &self,
         request: ChatRequest,
     ) -> Result<BoxStream<StreamEvent>, ProviderError>;
+
+    /// Live model catalog from the provider (`GET /v1/models`, Ollama tags, …).
+    /// Default is empty — callers fall back to config presets.
+    async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(Vec::new())
+    }
 }

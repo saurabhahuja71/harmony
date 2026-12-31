@@ -264,7 +264,7 @@ impl From<&HarmonyConfig> for RuntimeAgentConfig {
 }
 
 pub struct Agent {
-    provider: Arc<dyn LlmProvider>,
+    provider: Arc<ProviderRouter>,
     tools: Arc<ToolRegistry>,
     config: RwLock<RuntimeAgentConfig>,
     hooks: Arc<HookRegistry>,
@@ -272,7 +272,7 @@ pub struct Agent {
 
 impl Agent {
     pub fn new(
-        provider: Arc<dyn LlmProvider>,
+        provider: Arc<ProviderRouter>,
         tools: Arc<ToolRegistry>,
         config: RuntimeAgentConfig,
     ) -> Self {
@@ -285,7 +285,7 @@ impl Agent {
     }
 
     pub fn from_harmony_config(config: &HarmonyConfig, tools: Arc<ToolRegistry>) -> Self {
-        let provider = Arc::new(ProviderRouter::from_config(config)) as Arc<dyn LlmProvider>;
+        let provider = Arc::new(ProviderRouter::from_config(config));
         Self::new(provider, tools, RuntimeAgentConfig::from(config))
     }
 
@@ -293,8 +293,34 @@ impl Agent {
         self.hooks.clone()
     }
 
+    pub fn router(&self) -> Arc<ProviderRouter> {
+        self.provider.clone()
+    }
+
     pub fn set_model(&self, model: String) {
         self.config.write().model = model;
+    }
+
+    /// Prefer a named provider for the next turns (live model IDs, key switches).
+    pub fn set_preferred_provider(&self, name: Option<&str>) {
+        self.provider.set_preferred_provider(name);
+    }
+
+    pub fn preferred_provider(&self) -> Option<String> {
+        self.provider.preferred_provider()
+    }
+
+    /// Rebuild HTTP clients after config/key changes.
+    pub fn reload_providers(&self, config: &HarmonyConfig) {
+        self.provider.reload(config);
+    }
+
+    pub async fn list_models_for(&self, provider: &str) -> Result<Vec<String>, ProviderError> {
+        self.provider.list_models_for(provider).await
+    }
+
+    pub async fn probe_all_models(&self) -> Vec<(String, Result<Vec<String>, String>)> {
+        self.provider.probe_all_models().await
     }
 
     /// Select the provider request mode for the next turn.
@@ -446,206 +472,17 @@ impl Agent {
             }
         }
 
-        // Ambiguous bug reports: ask for evidence instead of inventing a fix.
-        if is_vague_bug_request(&user_message) {
-            let output = "I need a clarifying detail before changing code. Which bug should I fix — please share a failing test, compiler/clippy error, panic/stack trace, or the expected versus actual behavior?".to_string();
-            session.messages.push(Message::Assistant {
-                content: Some(output.clone()),
-                tool_calls: None,
-            });
-            session.touch();
-            emit(AgentEvent::ContentDelta {
-                text: output.clone(),
-            });
-            emit(AgentEvent::Done);
-            return Ok(());
-        }
+        // No keyword/URL short-circuits: the model chooses tools from the user
+        // message and system prompt. Hardcoded "if URL then investigate" paths
+        // mis-handle product questions (dashboards, how-to, schedules pages).
 
-        if is_gitlab_merge_request_request(&user_message) {
-            let url = extract_gitlab_url(&user_message)
-                .unwrap_or_default()
-                .to_string();
-            let result = self
-                .tools
-                .execute(
-                    "gitlab_merge_request_status",
-                    serde_json::json!({"url": url}),
-                )
-                .await;
-            let (output, is_error) = match result {
-                Ok(value) => (value.output, value.is_error),
-                Err(error) => (format!("blocked: {error}"), true),
-            };
-            emit(AgentEvent::ToolCallStart {
-                name: "gitlab_merge_request_status".into(),
-                arguments: "{redacted}".into(),
-            });
-            emit(AgentEvent::ToolCallEnd {
-                name: "gitlab_merge_request_status".into(),
-                output: if is_error {
-                    "GitLab merge-request lookup blocked.".into()
-                } else {
-                    "GitLab merge-request lookup completed.".into()
-                },
-                is_error,
-            });
-            session.messages.push(Message::Assistant {
-                content: Some(output.clone()),
-                tool_calls: None,
-            });
-            session.touch();
-            emit(AgentEvent::ContentDelta {
-                text: output.clone(),
-            });
-
-            // Status-only questions stop here. Goal language ("work on", "make
-            // tests pass", …) continues into the normal tool loop.
-            if !is_goal_oriented_request(&user_message) {
-                emit(AgentEvent::Done);
-                return Ok(());
+        // Clear a stale GitLab investigation lock on any new user turn so prior
+        // investigate sessions cannot trap follow-ups.
+        if let Some(task) = session.task.as_mut() {
+            if task.is_gitlab_investigation() && task.status == TaskStatus::Active {
+                task.status = TaskStatus::Complete;
+                task.blocker = None;
             }
-
-            session.task = Some(TaskRunState::code_change(user_message.clone()));
-            session.messages.push(Message::System {
-                content: goal_continuation_contract(&user_message),
-            });
-            // Fall through to the LLM loop with status as seeded evidence.
-        }
-
-        // Skip these short-circuits when an MR goal seed already started the turn.
-        let mr_goal_seeded = is_gitlab_merge_request_request(&user_message)
-            && is_goal_oriented_request(&user_message);
-
-        // Follow-ups like "use the token from bashrc and retry" must not re-enter
-        // the investigate short-circuit or keep a stale investigation lock.
-        if !mr_goal_seeded && is_gitlab_followup_request(&user_message) {
-            if let Some(task) = session.task.as_mut() {
-                if task.is_gitlab_investigation() {
-                    task.status = TaskStatus::Complete;
-                    task.blocker = None;
-                }
-            }
-            session.messages.push(Message::System {
-                content: "The user gave a new GitLab follow-up (token/retry/rerun). Treat it as the current goal. \
-                     Use credential_status, gitlab_retry_job, or gitlab_retry_pipeline with confirmation. \
-                     Prefer acting with available credentials over telling the user to click Retry. \
-                     If something is blocked, explain why once and ask_options for the next step."
-                    .into(),
-            });
-            // Fall through to the normal LLM tool loop.
-        } else if !mr_goal_seeded && is_gitlab_failure_request(&user_message) {
-            let url = extract_gitlab_url(&user_message)
-                .map(|s| s.to_string())
-                .or_else(|| extract_last_gitlab_url_from_messages(&session.messages))
-                .unwrap_or_default();
-            let goal = is_goal_oriented_request(&user_message);
-            // Goal-oriented CI work uses the code-change contract so shell/edit
-            // tools stay available after the seeded investigation.
-            session.task = Some(if goal {
-                TaskRunState::code_change(user_message.clone())
-            } else {
-                TaskRunState::gitlab(user_message.clone())
-            });
-            if url.is_empty() {
-                let output = format!(
-                    "I need a GitLab target to investigate.\n\n\
-                     Provide one of:\n\
-                     - an HTTPS pipeline URL (`…/-/pipelines/<id>`)\n\
-                     - an HTTPS job URL (`…/-/jobs/<id>`)\n\
-                     - `project_path` + `pipeline_id` or `job_id`\n\n\
-                     If you already have a failure report in this session, ask me to retry that job/pipeline with your GitLab token instead of clicking Retry in the browser."
-                );
-                if let Some(task) = session.task.as_mut() {
-                    task.status = TaskStatus::NeedsUserInput;
-                    task.blocker = Some(output.clone());
-                }
-                session.messages.push(Message::Assistant {
-                    content: Some(output.clone()),
-                    tool_calls: None,
-                });
-                emit(AgentEvent::ContentDelta { text: output });
-                emit(AgentEvent::Done);
-                return Ok(());
-            }
-            let arguments = serde_json::json!({"url": url});
-            emit(AgentEvent::ToolCallStart {
-                name: "gitlab_investigate_failed_jobs".into(),
-                arguments: arguments.to_string(),
-            });
-            let result = self
-                .tools
-                .execute("gitlab_investigate_failed_jobs", arguments)
-                .await;
-            let (output, is_error) = match result {
-                Ok(value) => (value.output, value.is_error),
-                Err(error) => (error.to_string(), true),
-            };
-            let tool_summary = if is_error {
-                "GitLab investigation blocked; see the final report.".to_string()
-            } else {
-                "GitLab investigation completed; evidence is in the final report.".to_string()
-            };
-            emit(AgentEvent::ToolCallEnd {
-                name: "gitlab_investigate_failed_jobs".into(),
-                output: tool_summary,
-                is_error,
-            });
-            if let Some(task) = session.task.as_mut() {
-                if !goal {
-                    if is_error || output.starts_with("blocked:") {
-                        task.block("credential", output.clone());
-                    } else {
-                        for id in ["credential", "pipelines", "jobs", "traces"] {
-                            task.satisfy(
-                                id,
-                                "gitlab_investigate_failed_jobs",
-                                output.lines().take(2).collect::<Vec<_>>().join("; "),
-                            );
-                        }
-                        task.complete();
-                    }
-                }
-            }
-            let report = if is_error || output.starts_with("blocked:") {
-                format!(
-                    "GitLab investigation could not finish.\n\n{output}\n\n\
-                     I will not keep repeating this. Tell me how to proceed (paste a URL, fix the token, or ask to retry a known job)."
-                )
-            } else {
-                // Tool output is already a human-readable markdown report.
-                output.clone()
-            };
-            // This deterministic workflow did not originate from an LLM tool call.
-            // Persist only the synthesized assistant report; an orphan Tool message would
-            // violate OpenAI-compatible provider protocol on the next turn.
-            session.messages.push(Message::Assistant {
-                content: Some(report.clone()),
-                tool_calls: None,
-            });
-            session.touch();
-            emit(AgentEvent::ContentDelta {
-                text: report.clone(),
-            });
-
-            if goal && !(is_error || output.starts_with("blocked:")) {
-                session.messages.push(Message::System {
-                    content: goal_continuation_contract(&user_message),
-                });
-                // Fall through: keep working toward the user's goal.
-            } else {
-                emit(AgentEvent::Done);
-                return Ok(());
-            }
-        }
-
-        if !mr_goal_seeded
-            && session.task.is_none()
-            && (is_code_change_request(&user_message) || is_goal_oriented_request(&user_message))
-        {
-            session.task = Some(TaskRunState::code_change(user_message.clone()));
-            session.messages.push(Message::System {
-                content: goal_continuation_contract(&user_message),
-            });
         }
 
         if estimate_tokens(&session.messages) > cfg.summarize_threshold {
@@ -671,6 +508,7 @@ impl Agent {
                 temperature: cfg.temperature,
                 max_tokens: cfg.max_tokens,
                 stream: cfg.stream,
+                session_id: Some(session.id.clone()),
             };
 
             let response = if cfg.stream {
@@ -901,6 +739,7 @@ impl Agent {
             temperature: 0.2,
             max_tokens: 2000,
             stream: false,
+            session_id: None,
         };
         let resp = self
             .provider
@@ -1519,53 +1358,6 @@ fn is_destructive_command(command: &str) -> bool {
         || lower.contains("> /dev/sd")
 }
 
-fn is_gitlab_followup_request(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let retry = lower.contains("retry")
-        || lower.contains("re-run")
-        || lower.contains("rerun")
-        || lower.contains("run again")
-        || lower.contains("run the same")
-        || lower.contains("retrigger");
-    let token = lower.contains("token")
-        || lower.contains("bashrc")
-        || lower.contains("credential")
-        || lower.contains("gl_token")
-        || lower.contains("gitlab_token");
-    let gitlabish = lower.contains("gitlab")
-        || lower.contains("pipeline")
-        || lower.contains("job")
-        || lower.contains("ci ");
-    (retry || token) && gitlabish
-}
-
-/// Deterministic investigate path: user is asking why CI failed / to investigate.
-/// Follow-ups about tokens/retry are excluded so they reach the LLM tool loop.
-fn is_gitlab_failure_request(text: &str) -> bool {
-    if is_gitlab_followup_request(text) {
-        return false;
-    }
-    let lower = text.to_lowercase();
-    let has_url = extract_gitlab_url(text).is_some();
-    let investigate = lower.contains("investigat")
-        || lower.contains("why did")
-        || lower.contains("what failed")
-        || lower.contains("root cause")
-        || lower.contains("look into")
-        || lower.contains("check the")
-        || lower.contains("analyze");
-    let failure = lower.contains("fail")
-        || lower.contains("broken")
-        || lower.contains("error")
-        || lower.contains("red");
-    let ci = lower.contains("pipeline")
-        || lower.contains("gitlab")
-        || lower.contains("ci job")
-        || lower.contains("ci/");
-    // A pasted CI URL alone (or with failure wording) still triggers investigate.
-    (has_url && (failure || ci || investigate)) || (investigate && ci) || (failure && ci && investigate)
-}
-
 fn is_gitlab_task_allowed_tool(name: &str) -> bool {
     matches!(
         name,
@@ -1576,122 +1368,6 @@ fn is_gitlab_task_allowed_tool(name: &str) -> bool {
             | "ask_options"
             | "todo"
     )
-}
-
-fn extract_gitlab_url(text: &str) -> Option<&str> {
-    text.split_whitespace()
-        .find(|word| {
-            word.starts_with("https://")
-                && (word.contains("/-/pipelines/")
-                    || word.contains("/-/jobs/")
-                    || word.contains("/-/merge_requests/")
-                    || word.contains("/-/"))
-        })
-        .map(|word| word.trim_matches(|c: char| ",.;)".contains(c)))
-}
-
-fn extract_last_gitlab_url_from_messages(messages: &[Message]) -> Option<String> {
-    for message in messages.iter().rev() {
-        let content = match message {
-            Message::User { content }
-            | Message::System { content }
-            | Message::Tool { content, .. } => content.as_str(),
-            Message::Assistant {
-                content: Some(content),
-                ..
-            } => content.as_str(),
-            Message::Assistant { content: None, .. } => continue,
-        };
-        if let Some(url) = extract_gitlab_url(content) {
-            return Some(url.to_string());
-        }
-        for line in content.lines() {
-            if let Some(url) = extract_gitlab_url(line) {
-                return Some(url.to_string());
-            }
-        }
-    }
-    None
-}
-
-fn is_vague_bug_request(text: &str) -> bool {
-    let trimmed = text
-        .to_lowercase()
-        .trim()
-        .trim_end_matches(['.', '!', '?'])
-        .to_string();
-    matches!(
-        trimmed.as_str(),
-        "fix the bug"
-            | "fix the bug in this project"
-            | "fix it"
-            | "fix this"
-            | "fix a bug"
-            | "there is a bug"
-            | "fix"
-            | "fix bugs"
-            | "please fix the bug"
-    )
-}
-
-fn is_goal_oriented_request(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    if is_vague_bug_request(&lower) {
-        return false;
-    }
-    let work = lower.contains("work on")
-        || lower.contains("keep going")
-        || lower.contains("continue on")
-        || lower.contains("drive ");
-    let make_pass = (lower.contains("make ") || lower.contains("get "))
-        && (lower.contains("pass")
-            || lower.contains("green")
-            || lower.contains("succeed")
-            || lower.contains("working"));
-    let fix = lower.contains("fix ")
-        || lower.contains("repair ")
-        || lower.contains("resolve ")
-        || lower.contains("unblock");
-    let land = lower.contains("land ")
-        || lower.contains("get this merged")
-        || lower.contains("merge this");
-    work || make_pass || fix || land
-}
-
-fn goal_continuation_contract(goal: &str) -> String {
-    format!(
-        "User goal (autonomous task — not a one-shot lookup): {goal}\n\
-         Plan: (1) investigate status/failed jobs/logs and related code, \
-         (2) identify the concrete root cause, \
-         (3) propose or apply a fix, \
-         (4) verify with a focused test/build or CI check.\n\
-         After every tool result, ask: is the user's goal achieved? If not, continue.\n\
-         Only stop when the goal is verified done, or you are genuinely blocked and ask via ask_options \
-         (or one precise question). Never stop after merely reporting MR/pipeline status."
-    )
-}
-
-fn is_code_change_request(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    // Bare ambiguous asks should clarify first, not enter a forced edit contract.
-    if is_vague_bug_request(&lower) {
-        return false;
-    }
-    if is_goal_oriented_request(text) {
-        return true;
-    }
-    [
-        "fix ",
-        "implement",
-        "add ",
-        "change ",
-        "update ",
-        "refactor",
-        "stabil",
-        "bug",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
 }
 
 fn record_code_change_evidence(
@@ -1777,10 +1453,6 @@ fn verification_output_succeeded(output: &str) -> bool {
     !errorish
 }
 
-fn is_gitlab_merge_request_request(text: &str) -> bool {
-    text.contains("/-/merge_requests/")
-}
-
 fn redact_secrets(text: &str) -> String {
     let token = regex::Regex::new(r"(?:glpat-|ghp_|github_pat_)[A-Za-z0-9_\-]{8,}")
         .expect("valid token regex");
@@ -1820,41 +1492,6 @@ mod tests {
     }
 
     #[test]
-    fn token_retry_followup_is_not_forced_investigate() {
-        let msg = "use the gitlab token from bashrc and retry the same pipeline again";
-        assert!(is_gitlab_followup_request(msg));
-        assert!(!is_gitlab_failure_request(msg));
-        assert!(!is_gitlab_failure_request(
-            "please click Retry on the GitLab job"
-        ));
-    }
-
-    #[test]
-    fn investigate_with_pipeline_url_still_matches() {
-        let msg = "investigate this failed gitlab pipeline https://orahub.oci.oraclecorp.com/g/p/-/pipelines/19467132";
-        assert!(is_gitlab_failure_request(msg));
-        assert!(!is_gitlab_followup_request(msg));
-    }
-
-    #[test]
-    fn extracts_last_gitlab_url_from_prior_assistant_report() {
-        let messages = vec![
-            Message::User {
-                content: "look at the failure".into(),
-            },
-            Message::Assistant {
-                content: Some(
-                    "## Why\n- **Pipeline URL:**\n  https://orahub.oci.oraclecorp.com/rac-docker-dev/oracle-database-operator/-/pipelines/19467132\n"
-                        .into(),
-                ),
-                tool_calls: None,
-            },
-        ];
-        let url = extract_last_gitlab_url_from_messages(&messages).unwrap();
-        assert!(url.contains("/-/pipelines/19467132"));
-    }
-
-    #[test]
     fn gitlab_task_allows_retry_and_credential_tools() {
         assert!(is_gitlab_task_allowed_tool("gitlab_retry_job"));
         assert!(is_gitlab_task_allowed_tool("gitlab_retry_pipeline"));
@@ -1887,34 +1524,6 @@ mod tests {
             "blocked: command not allowed (rm). Prefer read_file/search/git tools, or ask for approval."
         ));
         assert!(!is_sandbox_block_message("exit_code: 1\n--- stdout ---\n"));
-    }
-
-    #[test]
-    fn vague_fix_the_bug_is_not_auto_contracted() {
-        assert!(is_vague_bug_request("Fix the bug in this project."));
-        assert!(!is_code_change_request("Fix the bug in this project."));
-        assert!(!is_code_change_request("fix the bug"));
-        assert!(is_code_change_request(
-            "Fix the compile error in src/lib.rs namee typo"
-        ));
-    }
-
-    #[test]
-    fn work_on_mr_to_make_tests_pass_continues_past_status() {
-        let msg = "work on these to make sidb tests pass https://orahub.oci.oraclecorp.com/rac-docker-dev/oracle-database-operator/-/merge_requests/1117";
-        assert!(is_gitlab_merge_request_request(msg));
-        assert!(is_goal_oriented_request(msg));
-        assert!(is_code_change_request(msg));
-        let contract = goal_continuation_contract(msg);
-        assert!(contract.contains("Never stop after merely reporting"));
-        assert!(contract.contains("investigate"));
-    }
-
-    #[test]
-    fn bare_mr_status_lookup_is_not_goal_oriented() {
-        let msg = "what's the status of https://orahub.oci.oraclecorp.com/g/p/-/merge_requests/1117";
-        assert!(is_gitlab_merge_request_request(msg));
-        assert!(!is_goal_oriented_request(msg));
     }
 
     #[test]

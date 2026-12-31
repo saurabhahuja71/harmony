@@ -84,6 +84,36 @@ impl LlmProvider for OllamaProvider {
             .any(|m| m == model || model.starts_with(m))
     }
 
+    async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
+        let url = format!("{}/api/tags", self.base_url.trim_end_matches('/'));
+        let resp = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| ProviderError::Http(e.to_string()))?;
+        if !resp.status().is_success() {
+            if !self.models.is_empty() {
+                return Ok(self.models.clone());
+            }
+            return Err(ProviderError::Http(format!(
+                "ollama tags HTTP {}",
+                resp.status()
+            )));
+        }
+        let parsed: OllamaTags = resp
+            .json()
+            .await
+            .map_err(|e| ProviderError::Parse(e.to_string()))?;
+        let mut ids: Vec<String> = parsed.models.into_iter().map(|m| m.name).collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(self.models.clone());
+        }
+        Ok(ids)
+    }
+
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, ProviderError> {
         let _ = self.ensure_model(&request.model).await;
         self.inner.chat(request).await

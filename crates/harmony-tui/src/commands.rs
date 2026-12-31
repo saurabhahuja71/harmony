@@ -4,6 +4,10 @@ pub enum SlashCommand {
     Model(Option<String>),
     /// Switch or list LLM providers (`/provider` or `/provider openai`).
     Provider(Option<String>),
+    /// Set a provider API key: `/key <provider> <secret>` or `/key <provider>` then paste.
+    Key(Option<String>, Option<String>),
+    /// Probe live models for one provider or all: `/probe` / `/probe openrouter`.
+    Probe(Option<String>),
     Mode(Option<String>),
     Tools,
     Clear,
@@ -42,6 +46,13 @@ impl SlashCommand {
             "model" => SlashCommand::Model(parts.get(1).map(|s| s.to_string())),
             "provider" | "providers" => {
                 SlashCommand::Provider(parts.get(1).map(|s| s.to_string()))
+            }
+            "key" | "apikey" => SlashCommand::Key(
+                parts.get(1).map(|s| s.to_string()),
+                parts.get(2).map(|_s| parts[2..].join(" ")),
+            ),
+            "probe" | "models-live" | "refresh-models" => {
+                SlashCommand::Probe(parts.get(1).map(|s| s.to_string()))
             }
             "mode" => SlashCommand::Mode(parts.get(1).map(|s| s.to_string())),
             "tools" => SlashCommand::Tools,

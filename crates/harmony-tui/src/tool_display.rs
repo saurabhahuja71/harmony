@@ -96,6 +96,12 @@ pub fn humanize_tool_error(name: &str, output: &str) -> String {
 
 pub fn humanize_provider_error(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
+    if lower.contains("prepayment credits are depleted")
+        || lower.contains("prepay")
+        || (lower.contains("402") && lower.contains("billing"))
+    {
+        return "Gemini/AI Studio prepaid credits depleted — add funds at aistudio.google.com/billing (agy quota reset is a different pool)".into();
+    }
     if lower.contains("429")
         || lower.contains("too many requests")
         || lower.contains("resource-exhausted")
@@ -104,8 +110,35 @@ pub fn humanize_provider_error(raw: &str) -> String {
     {
         return "rate limited (TPM/quota)".into();
     }
-    if lower.contains("401") || lower.contains("unauthorized") {
-        return "unauthorized — check API credentials".into();
+    if lower.contains("api_key_expired")
+        || (lower.contains("expired") && lower.contains("key"))
+    {
+        return "API key expired — /key <provider> to paste a new one".into();
+    }
+    if lower.contains("401") || lower.contains("unauthorized") || lower.contains("invalid_api_key")
+    {
+        return "unauthorized — /key <provider> to replace the API key".into();
+    }
+    if lower.contains("doesn't have opencode go")
+        || lower.contains("does not have opencode go")
+        || lower.contains("opencode go subscription")
+        || lower.contains("subscribe to opencode go")
+    {
+        return "no OpenCode Go on this workspace — /provider opencode (Zen free/pay-as-you-go) or subscribe at opencode.ai/console".into();
+    }
+    if lower.contains("isn't included in opencode go")
+        || lower.contains("not included in opencode go")
+    {
+        return "model not on OpenCode Go — /provider opencode for Zen/free models".into();
+    }
+    if lower.contains("freeusagelimit")
+        || lower.contains("free usage limit")
+        || lower.contains("free models work in opencode")
+    {
+        return "OpenCode free limit reached — use OpenCode app, wait, or subscribe to Go / add Zen credits".into();
+    }
+    if lower.contains("x-opencode-session") {
+        return "OpenCode session header missing (upgrade Harmony)".into();
     }
     if lower.contains("403") || lower.contains("forbidden") {
         return "forbidden — check provider permissions".into();

@@ -15,6 +15,8 @@ pub struct OpenAiCompatibleProvider {
     api_key: Option<String>,
     models: Vec<String>,
     headers: BTreeMap<String, String>,
+    /// Fallback session id when the chat request has none (models probe, etc.).
+    session_fallback: String,
     client: Client,
 }
 
@@ -26,19 +28,60 @@ impl OpenAiCompatibleProvider {
         models: Vec<String>,
         headers: BTreeMap<String, String>,
     ) -> Self {
+        let name = name.into();
         let client = Client::builder()
+            .user_agent(format!("harmony/{}", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(300))
             .pool_max_idle_per_host(0)
             .build()
             .expect("http client");
+        let session_fallback = format!(
+            "harmony-{}-{}",
+            name,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        );
         Self {
-            name: name.into(),
+            name,
             base_url: base_url.into().trim_end_matches('/').to_string(),
             api_key,
             models,
             headers,
+            session_fallback,
             client,
         }
+    }
+
+    fn needs_opencode_session(&self) -> bool {
+        self.base_url.contains("opencode.ai")
+    }
+
+    fn apply_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        session_id: Option<&str>,
+    ) -> reqwest::RequestBuilder {
+        for (name, value) in &self.headers {
+            req = req.header(name, value);
+        }
+        if self.needs_opencode_session()
+            && !self
+                .headers
+                .keys()
+                .any(|k| k.eq_ignore_ascii_case("x-opencode-session"))
+        {
+            let sid = session_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(self.session_fallback.as_str());
+            req = req.header("x-opencode-session", sid);
+        }
+        if let Some(key) = &self.api_key {
+            req = req.bearer_auth(key);
+        }
+        req
     }
 
     fn endpoint_url(&self) -> String {
@@ -51,6 +94,29 @@ impl OpenAiCompatibleProvider {
             format!("{base}/v1/chat/completions")
         }
     }
+
+    fn models_url(&self) -> String {
+        let base = self.base_url.trim_end_matches('/');
+        if base.ends_with("/chat/completions") {
+            let trimmed = base.trim_end_matches("/chat/completions");
+            format!("{trimmed}/models")
+        } else if base.ends_with("/v1") {
+            format!("{base}/models")
+        } else {
+            format!("{base}/v1/models")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ModelsListResponse {
+    #[serde(default)]
+    data: Vec<ModelListItem>,
+}
+
+#[derive(Deserialize)]
+struct ModelListItem {
+    id: String,
 }
 
 #[derive(Serialize)]
@@ -186,20 +252,61 @@ impl LlmProvider for OpenAiCompatibleProvider {
     }
 
     fn supports_model(&self, model: &str) -> bool {
+        // Empty allowlist = accept any live model ID. Non-empty = prefer configured
+        // presets but still accept unknown IDs when this provider is preferred by the router.
         self.models.is_empty() || self.models.iter().any(|m| m == model)
+    }
+
+    async fn list_models(&self) -> Result<Vec<String>, ProviderError> {
+        let url = self.models_url();
+        let req = self.apply_headers(self.client.get(&url), None);
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| ProviderError::Http(e.to_string()))?;
+        if !resp.status().is_success() {
+            // OCI GenAI (and some gateways) have no /v1/models route — fall back
+            // to the configured allowlist so /provider probe still works.
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            let looks_like_missing_route = status.as_u16() == 404
+                || body.to_ascii_lowercase().contains("doesn't map to a registered service")
+                || body.to_ascii_lowercase().contains("does not map to a registered service");
+            if looks_like_missing_route && !self.models.is_empty() {
+                return Ok(self.models.clone());
+            }
+            return Err(ProviderError::Api(format_api_error(
+                status.as_u16(),
+                None,
+                &body,
+            )));
+        }
+        let parsed: ModelsListResponse = resp
+            .json()
+            .await
+            .map_err(|e| ProviderError::Parse(e.to_string()))?;
+        let mut ids: Vec<String> = parsed
+            .data
+            .into_iter()
+            .map(|m| m.id)
+            .filter(|id| !id.is_empty())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() && !self.models.is_empty() {
+            return Ok(self.models.clone());
+        }
+        Ok(ids)
     }
 
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, ProviderError> {
         let url = self.endpoint_url();
         let body = build_api_request(&request, false);
 
-        let mut req = self.client.post(&url).json(&body);
-        for (name, value) in &self.headers {
-            req = req.header(name, value);
-        }
-        if let Some(key) = &self.api_key {
-            req = req.bearer_auth(key);
-        }
+        let req = self.apply_headers(
+            self.client.post(&url).json(&body),
+            request.session_id.as_deref(),
+        );
 
         let resp = req
             .send()
@@ -256,13 +363,10 @@ impl LlmProvider for OpenAiCompatibleProvider {
         let body = build_api_request(&request, true);
         tracing::debug!(model = %request.model, tool_count = request.tools.len(), message_count = request.messages.len(), "sending streaming chat request");
 
-        let mut req = self.client.post(&url).json(&body);
-        for (name, value) in &self.headers {
-            req = req.header(name, value);
-        }
-        if let Some(key) = &self.api_key {
-            req = req.bearer_auth(key);
-        }
+        let req = self.apply_headers(
+            self.client.post(&url).json(&body),
+            request.session_id.as_deref(),
+        );
 
         let resp = req
             .send()
@@ -479,6 +583,7 @@ mod tests {
             temperature: 0.2,
             max_tokens: 1024,
             stream: false,
+            session_id: None,
         };
         let body = build_api_request(&request, false);
         let json = serde_json::to_value(&body).unwrap();
@@ -504,6 +609,7 @@ mod tests {
             temperature: 0.2,
             max_tokens: 1024,
             stream: false,
+            session_id: None,
         };
         let body = build_api_request(&request, false);
         let json = serde_json::to_value(&body).unwrap();
@@ -522,6 +628,7 @@ mod tests {
             temperature: 0.2,
             max_tokens: 1024,
             stream: false,
+            session_id: None,
         };
         let body = build_api_request(&request, false);
         let json = serde_json::to_value(&body).unwrap();
