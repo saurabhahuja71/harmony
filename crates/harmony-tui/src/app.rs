@@ -12,7 +12,7 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{
-        Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation,
+        Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation,
         ScrollbarState, Wrap,
     },
     Frame,
@@ -928,6 +928,16 @@ impl OptionsState {
     }
 }
 
+/// One configured LLM provider for `/provider` listing and filtering.
+#[derive(Debug, Clone)]
+pub struct ProviderInfo {
+    pub name: String,
+    pub ready: bool,
+    pub models: Vec<String>,
+    /// Env var name still needed when `ready` is false.
+    pub api_key_env: Option<String>,
+}
+
 pub struct TuiApp {
     pub input: String,
     /// Plain-text output log rendered with word wrap.
@@ -940,10 +950,17 @@ pub struct TuiApp {
     pub workspace_path: String,
     pub show_help: bool,
     available_models: Vec<String>,
+    /// Full model catalog (all ready providers); `available_models` may be filtered.
+    all_models: Vec<String>,
+    providers: Vec<ProviderInfo>,
+    /// When set, `/model` lists only this provider's models.
+    provider_filter: Option<String>,
     show_model_picker: bool,
+    show_provider_picker: bool,
     /// Model in effect when the picker opened (Esc restores this).
     model_picker_original: Option<String>,
     model_picker_index: usize,
+    provider_picker_index: usize,
 
     // NEW FIELDS FOR TEXT SELECTION AND MOUSE
     pub last_output_area: std::cell::Cell<Rect>,
@@ -1008,24 +1025,33 @@ struct UiChannels<'a> {
 }
 
 impl TuiApp {
-    pub fn new(session: &Session, available_models: Vec<String>) -> Self {
+    pub fn new(
+        session: &Session,
+        available_models: Vec<String>,
+        providers: Vec<ProviderInfo>,
+    ) -> Self {
         let model_picker_index = available_models
             .iter()
             .position(|m| m == &session.model)
             .unwrap_or(0);
         Self {
             input: String::new(),
-            output_text: "Harmony ready. Type a message or /help for commands.\n".into(),
+            output_text: "Harmony ready. Type a message, /provider, or /help.\n".into(),
             status: "idle".into(),
             model: session.model.clone(),
             provider: "unknown".into(),
             session_id: session.id.clone(),
             workspace_path: session.workspace.display().to_string(),
             show_help: false,
+            all_models: available_models.clone(),
             available_models,
+            providers,
+            provider_filter: None,
             show_model_picker: false,
+            show_provider_picker: false,
             model_picker_original: None,
             model_picker_index,
+            provider_picker_index: 0,
             last_output_area: std::cell::Cell::new(Rect::default()),
             workspace_area: std::cell::Cell::new(Rect::default()),
             selection: None,
@@ -1850,10 +1876,101 @@ impl TuiApp {
             && row < area.y.saturating_add(area.height)
     }
 
+    fn apply_provider_filter(&mut self, name: Option<String>) {
+        self.provider_filter = name.clone();
+        if let Some(ref pname) = name {
+            if let Some(p) = self
+                .providers
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(pname))
+            {
+                self.available_models = if p.models.is_empty() {
+                    self.all_models.clone()
+                } else {
+                    p.models.clone()
+                };
+            }
+        } else {
+            self.available_models = self.all_models.clone();
+        }
+        self.model_picker_index = self
+            .available_models
+            .iter()
+            .position(|m| m == &self.model)
+            .unwrap_or(0);
+    }
+
+    pub fn select_provider(&mut self, name: &str) -> Result<(), String> {
+        let Some(p) = self
+            .providers
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .cloned()
+        else {
+            let names: Vec<_> = self.providers.iter().map(|p| p.name.as_str()).collect();
+            return Err(format!(
+                "Unknown provider '{name}'. Available: {}",
+                names.join(", ")
+            ));
+        };
+        if !p.ready {
+            let key = p
+                .api_key_env
+                .clone()
+                .unwrap_or_else(|| "API key".into());
+            return Err(format!(
+                "Provider '{}' is not ready — set env {} and restart, or pick another provider.",
+                p.name, key
+            ));
+        }
+        self.apply_provider_filter(Some(p.name.clone()));
+        self.provider = p.name.clone();
+        if let Some(first) = p.models.first() {
+            self.model = first.clone();
+        }
+        Ok(())
+    }
+
+    pub fn open_provider_picker(&mut self) -> bool {
+        if self.providers.is_empty() {
+            return false;
+        }
+        self.show_model_picker = false;
+        self.provider_picker_index = self
+            .providers
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(&self.provider))
+            .unwrap_or(0);
+        self.show_provider_picker = true;
+        true
+    }
+
+    pub fn close_provider_picker(&mut self) {
+        self.show_provider_picker = false;
+    }
+
+    pub fn move_provider_picker(&mut self, delta: isize) -> Option<String> {
+        if self.providers.is_empty() {
+            return None;
+        }
+        if !self.show_provider_picker {
+            self.open_provider_picker();
+        }
+        let len = self.providers.len() as isize;
+        let next = (self.provider_picker_index as isize + delta).rem_euclid(len) as usize;
+        self.provider_picker_index = next;
+        Some(self.providers[next].name.clone())
+    }
+
+    pub fn provider_picker_selected(&self) -> Option<&ProviderInfo> {
+        self.providers.get(self.provider_picker_index)
+    }
+
     pub fn open_model_picker(&mut self) -> bool {
         if self.available_models.is_empty() {
             return false;
         }
+        self.show_provider_picker = false;
         self.model_picker_original = Some(self.model.clone());
         self.model_picker_index = self.current_model_index();
         self.show_model_picker = true;
@@ -2167,6 +2284,10 @@ impl TuiApp {
             self.render_help(frame, area);
         }
 
+        if self.show_provider_picker {
+            self.render_provider_picker(frame, area);
+        }
+
         if self.show_model_picker {
             self.render_model_picker(frame, area);
         }
@@ -2428,6 +2549,7 @@ impl TuiApp {
         let help_area = centered_rect(60, 70, area);
         let help_text = vec![
             "/help      - Show this help",
+            "/provider  - Choose LLM provider (or /provider <name>)",
             "/model     - Open model picker (or /model <name>)",
             "/mode      - Set permission mode (/mode ask|allow|plan)",
             "/tools     - List available tools",
@@ -2457,6 +2579,48 @@ impl TuiApp {
         frame.render_widget(help, help_area);
     }
 
+    fn render_provider_picker(&self, frame: &mut Frame, area: Rect) {
+        let items: Vec<ListItem> = self
+            .providers
+            .iter()
+            .enumerate()
+            .map(|(idx, p)| {
+                let marker = if idx == self.provider_picker_index {
+                    "▸ "
+                } else {
+                    "  "
+                };
+                let ready = if p.ready { "ready" } else { "need key" };
+                let models = if p.models.is_empty() {
+                    "any model".into()
+                } else {
+                    format!("{} models", p.models.len())
+                };
+                let label = format!("{marker}{} · {ready} · {models}", p.name);
+                let style = if idx == self.provider_picker_index {
+                    Style::default()
+                        .fg(THEME.on_accent)
+                        .bg(THEME.text_accent)
+                        .add_modifier(Modifier::BOLD)
+                } else if p.ready {
+                    Style::default().fg(THEME.text)
+                } else {
+                    Style::default().fg(THEME.text_muted)
+                };
+                ListItem::new(label).style(style)
+            })
+            .collect();
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(" Providers · ↑/↓ · Enter select · Esc cancel ")
+            .border_style(Style::default().fg(THEME.text_accent))
+            .style(Style::default().bg(THEME.surface));
+        let list = List::new(items).block(block);
+        let popup = centered_rect(60, 50, area);
+        frame.render_widget(Clear, popup);
+        frame.render_widget(list, popup);
+    }
+
     fn render_model_picker(&self, frame: &mut Frame, area: Rect) {
         let picker_area = centered_rect(50, 40, area);
         let items: Vec<ListItem> = self
@@ -2479,12 +2643,17 @@ impl TuiApp {
                 ListItem::new(format!("{prefix}{model}")).style(style)
             })
             .collect();
+        let title = match &self.provider_filter {
+            Some(p) => format!(" Models · {p} (↑/↓ Enter apply, Esc cancel) "),
+            None => " Select Model (↑/↓ or Tab, Enter apply, Esc cancel) ".into(),
+        };
         let picker = List::new(items).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" Select Model (↑/↓ or Tab, Enter apply, Esc cancel) ")
+                .title(title)
                 .style(Style::default().bg(THEME.surface)),
         );
+        frame.render_widget(Clear, picker_area);
         frame.render_widget(picker, picker_area);
     }
 
@@ -3036,6 +3205,7 @@ pub async fn run_tui(
     workspace: std::path::PathBuf,
     skill_loader: std::sync::Arc<harmony_tool::SkillLoader>,
     available_models: Vec<String>,
+    providers: Vec<ProviderInfo>,
 ) -> Result<()> {
     use crossterm::{
         event::{
@@ -3055,7 +3225,7 @@ pub async fn run_tui(
     // Full clear so we start with a known terminal state.
     terminal.clear()?;
 
-    let mut app = TuiApp::new(session, available_models);
+    let mut app = TuiApp::new(session, available_models, providers);
     app.provider = agent.provider_name();
     app.context_window = agent.context_window();
     app.permission_mode = agent.permission_mode();
@@ -3391,6 +3561,49 @@ pub async fn run_tui(
                         {
                             app.cycle_permission(&agent);
                             continue;
+                        }
+
+                        if app.show_provider_picker {
+                            match key.code {
+                                KeyCode::Up | KeyCode::BackTab => {
+                                    let _ = app.move_provider_picker(-1);
+                                    continue;
+                                }
+                                KeyCode::Down | KeyCode::Tab => {
+                                    let _ = app.move_provider_picker(1);
+                                    continue;
+                                }
+                                KeyCode::Enter => {
+                                    if let Some(p) = app.provider_picker_selected().cloned() {
+                                        match app.select_provider(&p.name) {
+                                            Ok(()) => {
+                                                let model = app.model.clone();
+                                                set_model(&agent, session, &mut app, model);
+                                                app.push_output(
+                                                    &format!(
+                                                        "Provider set to {} · model {}",
+                                                        app.provider, app.model
+                                                    ),
+                                                    Style::default().fg(THEME.warning),
+                                                );
+                                            }
+                                            Err(e) => {
+                                                app.push_output(
+                                                    &e,
+                                                    Style::default().fg(THEME.error),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    app.close_provider_picker();
+                                    continue;
+                                }
+                                KeyCode::Esc => {
+                                    app.close_provider_picker();
+                                    continue;
+                                }
+                                _ => continue,
+                            }
                         }
 
                         if app.show_model_picker {
@@ -4048,6 +4261,34 @@ async fn handle_slash_command(
         SlashCommand::Clear => {
             app.output_text.clear();
         }
+        SlashCommand::Provider(args) => {
+            if let Some(name) = args {
+                match app.select_provider(&name) {
+                    Ok(()) => {
+                        let model = app.model.clone();
+                        set_model(&agent, session, app, model);
+                        app.push_output(
+                            &format!("Provider set to {} · model {}", app.provider, app.model),
+                            Style::default().fg(THEME.warning),
+                        );
+                    }
+                    Err(e) => {
+                        app.push_output(&e, Style::default().fg(THEME.error));
+                    }
+                }
+            } else if app.open_provider_picker() {
+                app.status = format!(
+                    "select provider ({}/{})",
+                    app.provider_picker_index + 1,
+                    app.providers.len()
+                );
+            } else {
+                app.push_output(
+                    "No providers configured. Add [[providers]] entries to your config.",
+                    Style::default().fg(THEME.warning),
+                );
+            }
+        }
         SlashCommand::Model(args) => {
             if let Some(model) = args {
                 if !app.available_models.is_empty()
@@ -4478,7 +4719,7 @@ mod tests {
     #[test]
     fn fold_expanded_tool_detail_does_not_panic_on_render() {
         let session = Session::new(std::path::PathBuf::from("/tmp"), "xai.grok-4.7".into());
-        let mut app = TuiApp::new(&session, vec!["xai.grok-4.7".into()]);
+        let mut app = TuiApp::new(&session, vec!["xai.grok-4.7".into()], vec![]);
         let header = "▸ ✔ read_file · 3 lines";
         app.output_text.push_str(header);
         app.output_text.push('\n');
@@ -4507,7 +4748,7 @@ mod tests {
     #[test]
     fn prune_tool_status_window_keeps_only_last_few_lines() {
         let session = Session::new(std::path::PathBuf::from("/tmp"), "xai.grok-4.7".into());
-        let mut app = TuiApp::new(&session, vec!["xai.grok-4.7".into()]);
+        let mut app = TuiApp::new(&session, vec!["xai.grok-4.7".into()], vec![]);
         app.output_text.clear();
         for i in 0..5 {
             let header = format!("✔ shell · exit 0 · {i}");
@@ -4550,7 +4791,7 @@ mod tests {
     #[test]
     fn fold_collapsed_does_not_inject_expand_hint() {
         let session = Session::new(std::path::PathBuf::from("/tmp"), "xai.grok-4.7".into());
-        let mut app = TuiApp::new(&session, vec!["xai.grok-4.7".into()]);
+        let mut app = TuiApp::new(&session, vec!["xai.grok-4.7".into()], vec![]);
         app.output_text.clear();
         let header = "▸ ✔ grep · 4 matches";
         app.output_text.push_str(header);
@@ -4616,7 +4857,7 @@ mod tests {
     #[test]
     fn prune_prefers_keeping_error_cards() {
         let session = Session::new(std::path::PathBuf::from("/tmp"), "xai.grok-4.7".into());
-        let mut app = TuiApp::new(&session, vec!["xai.grok-4.7".into()]);
+        let mut app = TuiApp::new(&session, vec!["xai.grok-4.7".into()], vec![]);
         app.output_text.clear();
         let specs = [
             ("✖ shell · exit 128", true),

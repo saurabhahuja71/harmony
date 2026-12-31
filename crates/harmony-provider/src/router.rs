@@ -15,7 +15,14 @@ impl ProviderRouter {
     pub fn from_config(config: &HarmonyConfig) -> Self {
         let mut providers: Vec<Arc<dyn LlmProvider>> = Vec::new();
 
-        for p in config.enabled_providers() {
+        // Prefer providers that have credentials in the environment.
+        let ready = config.ready_providers();
+        let list = if ready.is_empty() {
+            config.enabled_providers()
+        } else {
+            ready
+        };
+        for p in list {
             if let Some(provider) = build_provider(p) {
                 providers.push(provider);
             }

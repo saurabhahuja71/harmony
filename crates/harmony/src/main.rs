@@ -2,14 +2,14 @@ mod debug;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use harmony_config::HarmonyConfig;
+use harmony_config::{provider_credentials_ready, HarmonyConfig};
 use harmony_core::{Agent, Interactivity, Session, SessionStore};
 use harmony_mcp::register_mcp_tools;
 use harmony_parallel::ParallelExecutor;
 use harmony_safety::{AuditLogger, Sandbox, WorkspaceTrust};
 use harmony_ssh::{register_ssh_tools, SshManager};
 use harmony_tool::{SkillLoader, ToolRegistry};
-use harmony_tui::run_tui;
+use harmony_tui::{run_tui, ProviderInfo};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -258,6 +258,7 @@ async fn main() -> Result<()> {
                 workspace.clone(),
                 skill_loader.clone(),
                 harmony_config.available_models(),
+                provider_catalog(&harmony_config),
             )
             .await?;
         }
@@ -277,6 +278,7 @@ async fn main() -> Result<()> {
                 workspace.clone(),
                 skill_loader.clone(),
                 harmony_config.available_models(),
+                provider_catalog(&harmony_config),
             )
             .await?;
         }
@@ -462,6 +464,19 @@ fn format_status(status: &harmony_parallel::TaskStatus) -> &'static str {
         TaskStatus::Completed => "completed",
         TaskStatus::Failed => "failed",
     }
+}
+
+fn provider_catalog(config: &HarmonyConfig) -> Vec<ProviderInfo> {
+    config
+        .all_providers_sorted()
+        .into_iter()
+        .map(|p| ProviderInfo {
+            name: p.name.clone(),
+            ready: provider_credentials_ready(p),
+            models: p.models.clone(),
+            api_key_env: p.api_key_env.clone(),
+        })
+        .collect()
 }
 
 #[derive(serde::Deserialize)]

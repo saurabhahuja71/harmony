@@ -248,11 +248,25 @@ model = "gpt-4o"
 
 Set `OPENAI_API_KEY` (or the env name you put in `api_key_env`) in your environment.
 
+#### Multi-provider presets (`config.multi.toml`)
+
+Use [`config.multi.toml`](config.multi.toml) to keep OCI GenAI, OpenRouter, OpenAI,
+xAI, Gemini, DeepSeek, Hugging Face, Groq, GitHub Models, and Ollama in one file.
+Providers with `api_key_env` are used only when that env var is set (so missing
+keys do not break startup). In the TUI:
+
+1. `/provider` — pick a provider (ready ones first; others show “need key”)
+2. `/model` — pick a model from that provider’s list
+
+Claude is available via OpenRouter (`OPENROUTER_API_KEY`) or any Anthropic-compatible
+OpenAI-style proxy you add as another `[[providers]]` block.
+
 ## Slash commands (TUI)
 
 | Command | Description |
 |---------|-------------|
 | `/help` | Show command help |
+| `/provider [name]` | Choose LLM provider (picker, or jump by name) |
 | `/model [name]` | Show or set model |
 | `/mode ask|allow|plan` | Change permission mode |
 | `/tools` | List available tools |
