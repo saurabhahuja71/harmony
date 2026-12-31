@@ -1,0 +1,46 @@
+# Harmony → Mumbai llm host (10.2.1.221) via local SSH tunnel.
+#
+# Prereq:
+#   oci-llm start                 # power on the GPU instance if needed
+#   qwen-tunnel                   # SSH -L 127.0.0.1:8000 → opc@10.2.1.221:8000 via mumbaibastion
+#   oh-qwen                       # tunnel + harmony with this config
+#
+# Or: harmony --config config.oci-qwen.toml --trust
+#
+# Remote service: qwen-coder.service (vLLM on 127.0.0.1:8000)
+# Model: Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit
+
+[agent]
+model = "Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit"
+temperature = 0.2
+max_tokens = 8192
+max_turns = 80
+full_auto = false
+system_prompt = "You are Harmony, a precise coding agent. Prefer tools over narration. Keep replies short."
+
+[[providers]]
+name = "oci-qwen"
+kind = "openai_compatible"
+base_url = "http://127.0.0.1:8000/v1"
+api_key = "unused"
+models = ["Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit"]
+enabled = true
+priority = 1
+
+[safety]
+workspace_trust_required = true
+restrict_to_workspace = true
+confirm_destructive = true
+audit_log = true
+
+[tools]
+file_tools = true
+shell = true
+git = true
+search = true
+shell_timeout_secs = 180
+
+[session]
+auto_save = true
+context_window = 16384
+summarize_threshold = 14000

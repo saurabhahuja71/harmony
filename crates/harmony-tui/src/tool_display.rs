@@ -96,6 +96,12 @@ pub fn humanize_tool_error(name: &str, output: &str) -> String {
 
 pub fn humanize_provider_error(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
+    if lower.contains("prepayment credits are depleted")
+        || lower.contains("prepay")
+        || (lower.contains("402") && lower.contains("billing"))
+    {
+        return "Gemini/AI Studio prepaid credits depleted — add funds at aistudio.google.com/billing (agy quota reset is a different pool)".into();
+    }
     if lower.contains("429")
         || lower.contains("too many requests")
         || lower.contains("resource-exhausted")

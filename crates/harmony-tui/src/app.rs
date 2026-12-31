@@ -2663,6 +2663,8 @@ impl TuiApp {
             "/stop      - Cancel long-running poll/fix loop",
             "/quit      - Exit",
             "/exit      - Exit",
+            "",
+            "Shell launchers: oh (multi-provider), oh-qwen / qwen-tunnel (Mumbai :8000)",
         ];
         let items: Vec<ListItem> = help_text.iter().map(|s| ListItem::new(*s)).collect();
         let help = List::new(items).block(

@@ -5,7 +5,7 @@ It combines a streaming LLM agent loop, safe file/shell tools, GitLab helpers, p
 sub-agents, SSH remote execution, MCP tools, and a ratatui TUI — all driven by TOML
 configuration.
 
-Current release: **v1.1.38** · [GitHub Releases](https://github.com/saurabhahuja71/harmony/releases)
+Current release: **v1.1.39** · [GitHub Releases](https://github.com/saurabhahuja71/harmony/releases)
 
 ## Architecture
 
@@ -106,16 +106,16 @@ mkdir -p ~/.local/bin
 mv harmony ~/.local/bin/harmony
 # ensure ~/.local/bin is on PATH
 
-harmony --version   # e.g. harmony 1.1.38
+harmony --version   # e.g. harmony 1.1.39
 
 # Or versioned tarball
-VERSION=1.1.38
+VERSION=1.1.39
 curl -fsSL -O \
   "https://github.com/saurabhahuja71/harmony/releases/download/v${VERSION}/harmony-${VERSION}-linux-x86_64.tar.gz"
 tar xzf "harmony-${VERSION}-linux-x86_64.tar.gz"
 install -m 755 harmony-linux-x86_64 ~/.local/bin/harmony
 
-# Later upgrades (after 1.1.38+ is installed):
+# Later upgrades (after 1.1.39+ is installed):
 harmony upgrade
 ```
 
@@ -469,6 +469,7 @@ Examples in the repo:
 | [`config.multi.toml`](config.multi.toml) | Multi-cloud presets + `/provider` |
 | [`config.oci-sol.toml`](config.oci-sol.toml) | OCI GenAI Sol default |
 | [`config.oci-grok.toml`](config.oci-grok.toml) | OCI-hosted Grok |
+| [`config.oci-qwen.toml`](config.oci-qwen.toml) | Mumbai llm (`10.2.1.221`) via `qwen-tunnel` / `oh-qwen` |
 | [`config.ollama-daily.toml`](config.ollama-daily.toml) | Local Ollama daily driver |
 | [`config.sglang.toml`](config.sglang.toml) / `config.sglang-hq.toml` | SGLang |
 

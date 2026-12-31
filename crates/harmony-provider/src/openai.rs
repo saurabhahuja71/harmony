@@ -265,7 +265,21 @@ impl LlmProvider for OpenAiCompatibleProvider {
             .await
             .map_err(|e| ProviderError::Http(e.to_string()))?;
         if !resp.status().is_success() {
-            return Err(api_error_from_response(resp).await);
+            // OCI GenAI (and some gateways) have no /v1/models route — fall back
+            // to the configured allowlist so /provider probe still works.
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            let looks_like_missing_route = status.as_u16() == 404
+                || body.to_ascii_lowercase().contains("doesn't map to a registered service")
+                || body.to_ascii_lowercase().contains("does not map to a registered service");
+            if looks_like_missing_route && !self.models.is_empty() {
+                return Ok(self.models.clone());
+            }
+            return Err(ProviderError::Api(format_api_error(
+                status.as_u16(),
+                None,
+                &body,
+            )));
         }
         let parsed: ModelsListResponse = resp
             .json()
