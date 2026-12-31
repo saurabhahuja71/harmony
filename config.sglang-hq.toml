@@ -1,7 +1,7 @@
-# Forge + SGLang on 10.0.10.192 (heavyinstance2)
+# Harmony + SGLang on 10.0.10.192 (heavyinstance2)
 # Higher quality / multi-user — AWQ INT4 or BF16 safetensors
 # Avoid KAT FP8 on A10 completely
-# Use: forge --config config.sglang-hq.toml  (alias: forge-sh)
+# Use: harmony --config config.sglang-hq.toml  (alias: harmony-sh)
 
 [agent]
 model = "darwin-35b-a3b-opus"
@@ -9,7 +9,7 @@ temperature = 0.15
 max_tokens = 4096
 max_turns = 50
 full_auto = false
-system_prompt = "You are Forge, a precise and capable coding agent. Prefer tools (read, search, shell, edit) over guessing. Use shell/list for real filesystem state."
+system_prompt = "You are Harmony, a precise and capable coding agent. Prefer tools (read, search, shell, edit) over guessing. Use shell/list for real filesystem state."
 
 [[providers]]
 name = "sglang-hq"

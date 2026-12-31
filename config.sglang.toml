@@ -1,5 +1,5 @@
-# Forge + SGLang (local tunnel :30000 on heavyinstance)
-# Use with: forge-sglang  (alias: forge-s)
+# Harmony + SGLang (local tunnel :30000 on heavyinstance)
+# Use with: harmony --config config.sglang.toml
 # Prereq: sglang-up  OR  sglang-tunnel (if server already running)
 
 [agent]
@@ -8,7 +8,7 @@ temperature = 0.2
 max_tokens = 4096
 max_turns = 50
 full_auto = false
-system_prompt = "You are Forge, a precise and capable coding agent. Use tools to read, search, edit, and execute code."
+system_prompt = "You are Harmony, a precise and capable coding agent. Use tools to read, search, edit, and execute code."
 
 [[providers]]
 name = "sglang"

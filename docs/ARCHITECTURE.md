@@ -1,32 +1,32 @@
-# Forge Architecture & Implementation Status
+# Harmony Architecture & Implementation Status
 
-This document maps the original Forge specification to what is implemented in this repository, what was recently added, and what remains on the roadmap.
+This document maps the original Harmony (formerly Forge) specification to what is implemented in this repository, what was recently added, and what remains on the roadmap.
 
 ## High-Level Architecture
 
 ```mermaid
 flowchart TB
-    subgraph CLI["forge CLI"]
+    subgraph CLI["harmony CLI"]
         TUI[TUI - ratatui]
         Exec[Headless exec]
         Parallel[Parallel runner]
         Debug[Debug helpers]
     end
 
-    subgraph Core["forge-core"]
+    subgraph Core["harmony-core"]
         Agent[Agent Loop]
         Hooks[Hook Registry]
         Session[Session Store]
         Summarize[Context Summarizer]
     end
 
-    subgraph Providers["forge-provider"]
+    subgraph Providers["harmony-provider"]
         Router[Provider Router + Failover]
         OpenAI[OpenAI-compatible]
         Ollama[Ollama]
     end
 
-    subgraph Tools["forge-tool + forge-ssh + forge-mcp"]
+    subgraph Tools["harmony-tool + harmony-ssh + harmony-mcp"]
         File[read/write/edit/list]
         Shell[Shell executor]
         Search[grep/glob/index/search_codebase]
@@ -35,7 +35,7 @@ flowchart TB
         MCP[MCP tools]
     end
 
-    subgraph Safety["forge-safety"]
+    subgraph Safety["harmony-safety"]
         Sandbox[Path + command sandbox]
         Trust[Workspace trust]
         Audit[Audit log]
@@ -58,16 +58,16 @@ flowchart TB
 
 | Crate | Responsibility |
 |-------|----------------|
-| `forge` | CLI entrypoint, debug commands, hook wiring |
-| `forge-config` | TOML configuration loading/saving |
-| `forge-core` | Agent loop, sessions, hooks, context management |
-| `forge-provider` | LLM providers + failover router |
-| `forge-tool` | Tool registry and local implementations |
-| `forge-safety` | Sandbox, workspace trust, audit logging |
-| `forge-parallel` | Parallel sub-agent execution + git worktrees |
-| `forge-ssh` | SSH host management, remote tools |
-| `forge-mcp` | MCP JSON-RPC client |
-| `forge-tui` | Interactive terminal UI + slash commands |
+| `harmony` | CLI entrypoint, debug commands, hook wiring |
+| `harmony-config` | TOML configuration loading/saving |
+| `harmony-core` | Agent loop, sessions, hooks, context management |
+| `harmony-provider` | LLM providers + failover router |
+| `harmony-tool` | Tool registry and local implementations |
+| `harmony-safety` | Sandbox, workspace trust, audit logging |
+| `harmony-parallel` | Parallel sub-agent execution + git worktrees |
+| `harmony-ssh` | SSH host management, remote tools |
+| `harmony-mcp` | MCP JSON-RPC client |
+| `harmony-tui` | Interactive terminal UI + slash commands |
 
 ## Requirement Checklist
 
@@ -75,8 +75,8 @@ flowchart TB
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| OpenAI-compatible API | ✅ Done | `forge-provider/openai.rs` (SGLang, vLLM, cloud) |
-| Ollama | ✅ Done | `forge-provider/ollama.rs` (wraps OpenAI-compatible + pull) |
+| OpenAI-compatible API | ✅ Done | `harmony-provider/openai.rs` (SGLang, vLLM, cloud) |
+| Ollama | ✅ Done | `harmony-provider/ollama.rs` (wraps OpenAI-compatible + pull) |
 | Streaming | ✅ Done | SSE parsed from buffered body (reliable with SGLang/Ollama) |
 | Tool/function calling | ✅ Done | Full round-trip in agent loop |
 | Automatic failover | ✅ Done | `ProviderRouter` by priority |
@@ -88,9 +88,9 @@ flowchart TB
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| ratatui TUI | ✅ Done | `forge-tui` |
+| ratatui TUI | ✅ Done | `harmony-tui` |
 | Slash commands | ✅ Done | `/help`, `/model`, `/tools`, `/new`, `/compact`, `/todo`, `/ssh`, `/parallel`, `/debug`, `/clear`, `/resume`, `/skills`, `/toggle-mouse` |
-| Session history + resume | ✅ Done | `~/.forge/sessions/` |
+| Session history + resume | ✅ Done | `~/.harmony/sessions/` |
 | Streaming output | ✅ Done | Real-time content + tool feedback |
 | Context summarization | ✅ Done | Token threshold trigger |
 | Tool approvals | ✅ Done | `ApprovalGate` y/n prompt for destructive tools |
@@ -121,10 +121,10 @@ flowchart TB
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Parallel sub-agents | ✅ Done | `forge parallel`, `/parallel` |
+| Parallel sub-agents | ✅ Done | `harmony parallel`, `/parallel` |
 | Task decomposition | ✅ Done | `decompose_and_run()` |
 | Concurrent tool calls | ✅ Done | `tokio::spawn` per tool in agent turn |
-| Git worktree isolation | ✅ Done | `forge-parallel/worktree.rs` |
+| Git worktree isolation | ✅ Done | `harmony-parallel/worktree.rs` |
 | Progress tracking | ✅ Done | `ParallelTask` status |
 
 ### 5. SSH & Remote
@@ -145,8 +145,8 @@ flowchart TB
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Log analysis | ✅ Done | `forge debug analyze` |
-| Debugger spawn | ✅ Done | `forge debug start` (lldb/gdb) |
+| Log analysis | ✅ Done | `harmony debug analyze` |
+| Debugger spawn | ✅ Done | `harmony debug start` (lldb/gdb) |
 | Breakpoints/step/inspect | ⬜ Roadmap | Requires debugger protocol integration |
 | Remote debug over SSH | ⬜ Roadmap | — |
 
@@ -157,7 +157,7 @@ flowchart TB
 | Workspace trust | ✅ Done | `--trust` flag |
 | Path sandbox | ✅ Done | Workspace boundary enforcement |
 | Command allow-list | ✅ Done | Configurable in TOML |
-| Audit logging | ✅ Done | `~/.forge/audit.log` |
+| Audit logging | ✅ Done | `~/.harmony/audit.log` |
 | Destructive confirmation | ✅ Done | `--full-auto` to bypass |
 | Hook-based audit | ✅ Done | Post-tool hook in agent |
 
@@ -165,7 +165,7 @@ flowchart TB
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Skills | ✅ Done | `SKILL.md` in `skills/` or `~/.forge/skills/` |
+| Skills | ✅ Done | `SKILL.md` in `skills/` or `~/.harmony/skills/` |
 | MCP client | ✅ Done | JSON-RPC over stdio |
 | Custom tools | ✅ Done | `Tool` trait + `ToolRegistry::register` |
 | Lifecycle hooks | ✅ Done | `HookRegistry` pre/post tool, turn events |
@@ -176,7 +176,7 @@ flowchart TB
 |---------|--------|-------|
 | Modular crates | ✅ Done | 10-crate workspace |
 | Config-driven | ✅ Done | TOML |
-| Headless mode | ✅ Done | `forge exec` |
+| Headless mode | ✅ Done | `harmony exec` |
 | Session persistence | ✅ Done | JSON sessions |
 | Observability | ⚠️ Partial | `tracing` + token usage events; no Prometheus yet |
 
@@ -197,9 +197,9 @@ The agent loop never blocks on the TTY. Interactive gates are injected per turn 
 
 - `ApprovalGate` — carries an `UnboundedReceiver<bool>`; `ask()` emits `ApprovalRequest` and waits for y/n.
 - `OptionsGate` — carries an `UnboundedReceiver<String>`; `ask()` emits `OptionsRequest` and waits for a choice (or `None` when dismissed).
-- Headless callers (`forge exec`, `forge-parallel`) pass `Interactivity::none()`; both gates immediately return and the tools fall back to non-blocking messages.
+- Headless callers (`harmony exec`, `harmony-parallel`) pass `Interactivity::none()`; both gates immediately return and the tools fall back to non-blocking messages.
 
-Events (`forge-core/events.rs`) are serializable and drive both the TUI and headless consumers.
+Events (`harmony-core/events.rs`) are serializable and drive both the TUI and headless consumers.
 
 ## Step-by-Step Implementation Plan (remaining)
 
@@ -225,10 +225,10 @@ Events (`forge-core/events.rs`) are serializable and drive both the TUI and head
 
 ```bash
 cargo build --release
-forge init
-forge --trust                          # Interactive TUI
-forge exec "summarize this project"    # Headless
-forge parallel --tasks "task1; task2"  # Parallel agents
+harmony init
+harmony --trust                          # Interactive TUI
+harmony exec "summarize this project"    # Headless
+harmony parallel --tasks "task1; task2"  # Parallel agents
 ```
 
 See [README.md](README.md) for full usage documentation.

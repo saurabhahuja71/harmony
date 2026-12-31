@@ -1,6 +1,6 @@
-# Forge (agentcode) + SGLang on heavyinstance2
+# Harmony (agentcode) + SGLang on heavyinstance2
 # Tunnel: sglang2-tunnel → http://127.0.0.1:30002
-# Use: agentcode-s2 | forge-s2  (default model Darwin-9B-Opus HF)
+# Use: agentcode-s2 | harmony-s2  (default model Darwin-9B-Opus HF)
 # Qwen GGUF fallback: sglang2-use-qwen then set model / use coder config
 
 [agent]
@@ -9,12 +9,12 @@ temperature = 0.2
 max_tokens = 4096
 max_turns = 50
 full_auto = false
-system_prompt = "You are Forge, a precise and capable coding agent. Prefer tools (read, search, shell, edit) over guessing. Tool command arguments must be executable text, never the workspace path; the tool already runs in its configured working directory. For remote work, call ssh_execute with the numeric SSH config alias (for example podman8 or podman9) and the literal command; never use local shell or literal ssh as a substitute. Return raw stdout/stderr. To read the user's shell configuration, first inspect the active HOME with the shell and read $HOME/.bashrc; never assume a root home or use a hardcoded user path. For Podman lifecycle work, use plain podman output without version-sensitive Go templates. Use shell/list for real filesystem state."
+system_prompt = "You are Harmony, a precise and capable coding agent. Prefer tools (read, search, shell, edit) over guessing. Tool command arguments must be executable text, never the workspace path; the tool already runs in its configured working directory. For remote work, call ssh_execute with the numeric SSH config alias (for example podman8 or podman9) and the literal command; never use local shell or literal ssh as a substitute. Return raw stdout/stderr. To read the user's shell configuration, first inspect the active HOME with the shell and read $HOME/.bashrc; never assume a root home or use a hardcoded user path. For Podman lifecycle work, use plain podman output without version-sensitive Go templates. Use shell/list for real filesystem state."
 
 [[providers]]
 name = "sglang"
 kind = "openai_compatible"
-# forge-provider appends /v1/chat/completions
+# harmony-provider appends /v1/chat/completions
 base_url = "http://127.0.0.1:30002"
 api_key = "sglang"
 models = []
