@@ -5,7 +5,7 @@ It combines a streaming LLM agent loop, safe file/shell tools, GitLab helpers, p
 sub-agents, SSH remote execution, MCP tools, and a ratatui TUI — all driven by TOML
 configuration.
 
-Current release: **v1.1.32** · [GitHub Releases](https://github.com/saurabhahuja71/harmony/releases)
+Current release: **v1.1.33** · [GitHub Releases](https://github.com/saurabhahuja71/harmony/releases)
 
 ## Architecture
 
@@ -92,8 +92,10 @@ Assets on every release:
 |-------|---------|
 | `harmony-linux-x86_64` | Raw binary (stable name; use with `…/latest/download/…`) |
 | `harmony-<version>-linux-x86_64.tar.gz` | Tarball containing that binary + `SHA256SUMS` |
+| `SHA256SUMS` | Standalone checksum file (required by `harmony upgrade`) |
 
-There is **no** asset named bare `harmony` — that URL returns 404.
+There is **no** asset named bare `harmony` — that URL returns 404. `harmony upgrade`
+downloads `harmony-linux-x86_64` and verifies it against the `SHA256SUMS` asset.
 
 ```bash
 # Binary (stable asset name on every release)
@@ -104,15 +106,19 @@ mkdir -p ~/.local/bin
 mv harmony ~/.local/bin/harmony
 # ensure ~/.local/bin is on PATH
 
-harmony --version   # e.g. harmony 1.1.32
+harmony --version   # e.g. harmony 1.1.33
 
 # Or versioned tarball
-VERSION=1.1.32
+VERSION=1.1.33
 curl -fsSL -O \
   "https://github.com/saurabhahuja71/harmony/releases/download/v${VERSION}/harmony-${VERSION}-linux-x86_64.tar.gz"
 tar xzf "harmony-${VERSION}-linux-x86_64.tar.gz"
 install -m 755 harmony-linux-x86_64 ~/.local/bin/harmony
+
+# Later upgrades (after 1.1.33+ is installed):
+harmony upgrade
 ```
+
 
 Behind an HTTP(S) proxy, keep `https_proxy` / `HTTPS_PROXY` set (curl uses them).
 GitHub release downloads redirect to `release-assets.githubusercontent.com`; if that

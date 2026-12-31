@@ -490,6 +490,16 @@ struct Release {
     assets: Vec<ReleaseAsset>,
 }
 
+/// Release asset names to try for this host (first match wins).
+/// GitHub releases ship `harmony-linux-x86_64`; older docs/upgraders looked for `harmony`.
+fn upgrade_binary_candidates() -> &'static [&'static str] {
+    if cfg!(target_os = "linux") && cfg!(target_arch = "x86_64") {
+        &["harmony-linux-x86_64", "harmony"]
+    } else {
+        &[]
+    }
+}
+
 async fn upgrade() -> Result<()> {
     const API: &str = "https://api.github.com/repos/saurabhahuja71/harmony/releases/latest";
     let client = reqwest::Client::builder()
@@ -502,36 +512,51 @@ async fn upgrade() -> Result<()> {
         .error_for_status()?
         .json()
         .await?;
-    let binary_name = if cfg!(target_os = "linux") && cfg!(target_arch = "x86_64") {
-        "harmony"
-    } else {
-        anyhow::bail!("no release binary is available for this platform")
-    };
-    let binary = release
-        .assets
+    let candidates = upgrade_binary_candidates();
+    if candidates.is_empty() {
+        anyhow::bail!("no release binary is available for this platform");
+    }
+    let binary = candidates
         .iter()
-        .find(|asset| asset.name == binary_name)
+        .find_map(|name| release.assets.iter().find(|asset| asset.name == *name))
         .ok_or_else(|| {
-            anyhow::anyhow!("release {} has no {} asset", release.tag_name, binary_name)
+            anyhow::anyhow!(
+                "release {} has none of the expected assets ({}); available: {}",
+                release.tag_name,
+                candidates.join(", "),
+                release
+                    .assets
+                    .iter()
+                    .map(|a| a.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
         })?;
+    let binary_name = binary.name.as_str();
     let checksums = release
         .assets
         .iter()
         .find(|asset| asset.name == "SHA256SUMS")
-        .ok_or_else(|| anyhow::anyhow!("release {} has no SHA256SUMS asset", release.tag_name))?;
-    let expected = client
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "release {} has no SHA256SUMS asset (upload SHA256SUMS next to the binary)",
+                release.tag_name
+            )
+        })?;
+    let checksum_text = client
         .get(&checksums.browser_download_url)
         .send()
         .await?
         .error_for_status()?
         .text()
-        .await?
+        .await?;
+    let expected = checksum_text
         .lines()
         .find_map(|line| {
-            line.split_whitespace()
-                .collect::<Vec<_>>()
+            let parts: Vec<_> = line.split_whitespace().collect();
+            parts
                 .get(..2)
-                .filter(|parts| parts[1] == binary_name)
+                .filter(|parts| parts[1] == binary_name || parts[1].ends_with(binary_name))
                 .map(|parts| parts[0].to_string())
         })
         .ok_or_else(|| anyhow::anyhow!("SHA256SUMS has no {} entry", binary_name))?;
@@ -544,13 +569,13 @@ async fn upgrade() -> Result<()> {
         .await?;
     let actual = format!("{:x}", Sha256::digest(&bytes));
     if actual != expected {
-        anyhow::bail!("release checksum verification failed")
+        anyhow::bail!("release checksum verification failed");
     }
     let current = std::env::current_exe().context("locating the installed Harmony executable")?;
     let parent = current
         .parent()
         .ok_or_else(|| anyhow::anyhow!("installed executable has no parent directory"))?;
-    let temporary = parent.join(format!(".{}.upgrade", binary_name));
+    let temporary = parent.join(".harmony.upgrade");
     std::fs::write(&temporary, &bytes)
         .with_context(|| format!("writing {}", temporary.display()))?;
     #[cfg(unix)]
@@ -561,8 +586,8 @@ async fn upgrade() -> Result<()> {
     std::fs::rename(&temporary, &current)
         .with_context(|| format!("replacing {}", current.display()))?;
     println!(
-        "Harmony upgraded to {}. Restart Harmony to use the new version.",
-        release.tag_name
+        "Harmony upgraded to {} (asset {}). Restart Harmony to use the new version.",
+        release.tag_name, binary_name
     );
     Ok(())
 }
