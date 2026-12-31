@@ -851,198 +851,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
-name = "forge"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "clap",
- "dirs",
- "forge-config",
- "forge-core",
- "forge-mcp",
- "forge-parallel",
- "forge-provider",
- "forge-safety",
- "forge-ssh",
- "forge-tool",
- "forge-tui",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "forge-config"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "dirs",
- "regex",
- "serde",
- "toml",
- "tracing",
-]
-
-[[package]]
-name = "forge-core"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "async-trait",
- "chrono",
- "forge-config",
- "forge-provider",
- "forge-safety",
- "forge-tool",
- "futures",
- "parking_lot",
- "regex",
- "serde",
- "serde_json",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "forge-mcp"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "async-trait",
- "forge-config",
- "forge-tool",
- "serde",
- "serde_json",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "forge-parallel"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "async-trait",
- "forge-core",
- "forge-provider",
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "forge-provider"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "async-trait",
- "bytes",
- "eventsource-stream",
- "forge-config",
- "futures",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.19",
- "tokio",
- "tokio-stream",
- "tracing",
-]
-
-[[package]]
-name = "forge-safety"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "chrono",
- "dirs",
- "forge-config",
- "hex",
- "parking_lot",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "forge-ssh"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "async-trait",
- "forge-config",
- "forge-safety",
- "forge-tool",
- "parking_lot",
- "russh",
- "russh-keys",
- "serde",
- "serde_json",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "forge-tool"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "async-trait",
- "forge-config",
- "forge-provider",
- "forge-safety",
- "glob",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "urlencoding",
- "walkdir",
-]
-
-[[package]]
-name = "forge-tui"
-version = "1.1.30"
-dependencies = [
- "anyhow",
- "arboard",
- "base64",
- "chrono",
- "crossterm",
- "forge-config",
- "forge-core",
- "forge-parallel",
- "forge-ssh",
- "forge-tool",
- "futures",
- "ratatui",
- "regex",
- "serde",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "form_urlencoded"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1235,6 +1043,198 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "zerocopy",
+]
+
+[[package]]
+name = "harmony"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dirs",
+ "harmony-config",
+ "harmony-core",
+ "harmony-mcp",
+ "harmony-parallel",
+ "harmony-provider",
+ "harmony-safety",
+ "harmony-ssh",
+ "harmony-tool",
+ "harmony-tui",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "harmony-config"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "regex",
+ "serde",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "harmony-core"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "chrono",
+ "futures",
+ "harmony-config",
+ "harmony-provider",
+ "harmony-safety",
+ "harmony-tool",
+ "parking_lot",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "harmony-mcp"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "harmony-config",
+ "harmony-tool",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "harmony-parallel"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "harmony-core",
+ "harmony-provider",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "harmony-provider"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "eventsource-stream",
+ "futures",
+ "harmony-config",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+]
+
+[[package]]
+name = "harmony-safety"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs",
+ "harmony-config",
+ "hex",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "harmony-ssh"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "harmony-config",
+ "harmony-safety",
+ "harmony-tool",
+ "parking_lot",
+ "russh",
+ "russh-keys",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "harmony-tool"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "glob",
+ "harmony-config",
+ "harmony-provider",
+ "harmony-safety",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "urlencoding",
+ "walkdir",
+]
+
+[[package]]
+name = "harmony-tui"
+version = "1.1.31"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "base64",
+ "chrono",
+ "crossterm",
+ "futures",
+ "harmony-config",
+ "harmony-core",
+ "harmony-parallel",
+ "harmony-ssh",
+ "harmony-tool",
+ "ratatui",
+ "regex",
+ "serde",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

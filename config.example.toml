@@ -1,5 +1,5 @@
 # Harmony configuration
-# Copy to ~/.harmony/config.toml or pass with: forge --config path/to.toml
+# Copy to ~/.harmony/config.toml or pass with: harmony --config path/to.toml
 #
 # Local stacks that work well:
 #   - Ollama (kind = "ollama") — daily GGUF coding models

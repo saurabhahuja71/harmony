@@ -12,32 +12,32 @@ flowchart TB
         Parallel[Parallel runner]
     end
 
-    subgraph Core["forge-core"]
+    subgraph Core["harmony-core"]
         Agent[Agent Loop]
         Session[Session Store]
         Summarize[Context Summarizer]
     end
 
-    subgraph Providers["forge-provider"]
+    subgraph Providers["harmony-provider"]
         Router[Provider Router]
         OpenAI[OpenAI-compatible]
         Ollama[Ollama]
     end
 
-    subgraph Tools["forge-tool"]
+    subgraph Tools["harmony-tool"]
         File[read/write/edit/list]
         Shell[Shell executor]
         Search[grep/glob]
         Git[git status/diff]
     end
 
-    subgraph Safety["forge-safety"]
+    subgraph Safety["harmony-safety"]
         Sandbox[Path + command sandbox]
         Trust[Workspace trust]
         Audit[Audit log]
     end
 
-    subgraph Remote["forge-ssh"]
+    subgraph Remote["harmony-ssh"]
         SSH[SshManager]
     end
 
@@ -60,14 +60,14 @@ flowchart TB
 | Crate | Responsibility |
 |-------|----------------|
 | `harmony` | CLI entrypoint (`harmony`, `harmony exec`, etc.) |
-| `forge-config` | TOML configuration loading/saving |
-| `forge-core` | Agent loop, sessions, context management |
-| `forge-provider` | LLM providers + failover router |
-| `forge-tool` | Tool registry and implementations |
-| `forge-safety` | Sandbox, workspace trust, audit logging |
-| `forge-parallel` | Parallel sub-agent execution |
-| `forge-ssh` | SSH host management and remote exec |
-| `forge-tui` | Interactive terminal UI + slash commands |
+| `harmony-config` | TOML configuration loading/saving |
+| `harmony-core` | Agent loop, sessions, context management |
+| `harmony-provider` | LLM providers + failover router |
+| `harmony-tool` | Tool registry and implementations |
+| `harmony-safety` | Sandbox, workspace trust, audit logging |
+| `harmony-parallel` | Parallel sub-agent execution |
+| `harmony-ssh` | SSH host management and remote exec |
+| `harmony-tui` | Interactive terminal UI + slash commands |
 
 ### Agent loop
 
@@ -87,19 +87,19 @@ Download the latest release from
 
 ```bash
 # Binary
-curl -fsSL -o forge \
+curl -fsSL -o harmony \
   https://github.com/saurabhahuja71/harmony/releases/latest/download/harmony
-chmod +x forge
-sudo mv forge /usr/local/bin/
+chmod +x harmony
+sudo mv harmony /usr/local/bin/
 
 # Or tarball + checksums
 curl -fsSL -O https://github.com/saurabhahuja71/harmony/releases/latest/download/harmony-linux-x86_64.tar.gz
 curl -fsSL -O https://github.com/saurabhahuja71/agentcode/releases/download/v1.1.0/SHA256SUMS
 sha256sum -c SHA256SUMS
-tar xzf forge-linux-x86_64.tar.gz
-chmod +x forge && sudo mv forge /usr/local/bin/
+tar xzf harmony-linux-x86_64.tar.gz
+chmod +x harmony && sudo mv harmony /usr/local/bin/
 
-harmony --version   # forge 1.1.0
+harmony --version   # harmony 1.1.0
 harmony init        # writes ~/.harmony/config.toml
 ```
 
@@ -113,7 +113,7 @@ harmony init        # writes ~/.harmony/config.toml
 git clone https://github.com/saurabhahuja71/agentcode.git
 cd agentcode
 cargo build --release
-cargo install --path crates/forge --bin harmony
+cargo install --path crates/harmony --bin harmony
 harmony init
 ```
 
@@ -137,9 +137,9 @@ harmony chat --session <session-id>
 
 ### Provider setup
 
-Forge talks to **any OpenAI-compatible Chat Completions API**, plus a first-class
+Harmony talks to **any OpenAI-compatible Chat Completions API**, plus a first-class
 **Ollama** provider. Providers are tried in `priority` order (lower = first) with
-automatic failover. Point `base_url` at your server; Forge appends
+automatic failover. Point `base_url` at your server; Harmony appends
 `/v1/chat/completions` unless the URL already ends with `/v1` or
 `/chat/completions`.
 
@@ -199,7 +199,7 @@ max_turns = 50
 [[providers]]
 name = "sglang"
 kind = "openai_compatible"
-# Server root only — Forge adds /v1/chat/completions
+# Server root only — Harmony adds /v1/chat/completions
 base_url = "http://127.0.0.1:30000"
 api_key = "sglang"
 models = []          # empty = accept any model name
@@ -279,7 +279,7 @@ PUT, PATCH, and DELETE requests to explicit `http://` or `https://` URLs. Set
 - **Streaming transcript** with word-wrap, visible scrollbar, mouse wheel scrolling, `PageUp`/`PageDown` scrolling, and click-to-expand/collapse tool cards (long outputs are auto-folded).
 - **Text selection & copy:** drag with the mouse to select, `Ctrl+Shift+C` / `Ctrl+C` copies; double/triple click selects word/line. `Ctrl+X` cuts the input selection, `Ctrl+V` pastes.
 - **Multiline input:** `Shift+Enter` inserts a newline, `↑/↓` recall history, `Ctrl+A` selects all in the input.
-- **Tool approvals:** Forge starts in `allow` mode by default. Use `/mode ask` for destructive-command prompts, or `/mode plan` to approve proposed changes before execution.
+- **Tool approvals:** Harmony starts in `allow` mode by default. Use `/mode ask` for destructive-command prompts, or `/mode plan` to approve proposed changes before execution.
 - **Reasoning display:** providers that stream `reasoning_content` render a timed `💭 Thought: 14.3s` block with the model's reasoning, collapsed by default.
 - **Options picker:** when the agent calls `ask_options`, a numbered picker appears (`↑/↓` + `Enter`, or click); typing a printable character switches to a custom answer, `Esc` dismisses.
 - **Todo side panel:** optional task list on the right (hidden by default). `Ctrl+T` or `/todo` opens/focuses/closes it, `Space` toggles an item, `d` deletes, `[`/`]` resize while focused, mouse clicks toggle. Todos persist with the session and sync with the agent's `todo` tool.
@@ -289,7 +289,7 @@ PUT, PATCH, and DELETE requests to explicit `http://` or `https://` URLs. Set
 ## CLI reference
 
 ```bash
-forge                          # Interactive TUI
+harmony                        # Interactive TUI
 harmony exec "task"              # Headless execution
 harmony exec "task" --format json
 harmony parallel --tasks "fix tests; update docs"
@@ -413,7 +413,7 @@ Key sections:
 - **MCP client:** `[[mcp.servers]]` config section — tools auto-registered as `mcp_<server>_<tool>`
 - **Hooks:** Pre/post tool and turn lifecycle via `HookRegistry` (see `docs/ARCHITECTURE.md`)
 - **tree-sitter:** Code intelligence layer upgrade (planned)
-- **Worktree isolation:** Parallel agents in git worktrees (`forge-parallel`)
+- **Worktree isolation:** Parallel agents in git worktrees (`harmony-parallel`)
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full implementation status and roadmap.
 
@@ -422,7 +422,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full implementation status 
 ```bash
 cargo build
 cargo test
-RUST_LOG=forge=debug harmony --trust exec "hello"
+RUST_LOG=harmony=debug harmony --trust exec "hello"
 ```
 
 ## License

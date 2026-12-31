@@ -1,0 +1,22 @@
+[package]
+name = "harmony-tui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+arboard.workspace = true
+base64 = "0.22"
+chrono.workspace = true
+crossterm.workspace = true
+harmony-config = { workspace = true }
+harmony-core = { workspace = true }
+harmony-parallel = { workspace = true }
+harmony-ssh = { workspace = true }
+harmony-tool = { workspace = true }
+futures.workspace = true
+ratatui.workspace = true
+regex = "1"
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true

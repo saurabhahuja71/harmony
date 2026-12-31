@@ -1,23 +1,23 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/forge",
-    "crates/forge-config",
-    "crates/forge-core",
-    "crates/forge-provider",
-    "crates/forge-tool",
-    "crates/forge-safety",
-    "crates/forge-mcp",
-    "crates/forge-parallel",
-    "crates/forge-ssh",
-    "crates/forge-tui",
+    "crates/harmony",
+    "crates/harmony-config",
+    "crates/harmony-core",
+    "crates/harmony-provider",
+    "crates/harmony-tool",
+    "crates/harmony-safety",
+    "crates/harmony-mcp",
+    "crates/harmony-parallel",
+    "crates/harmony-ssh",
+    "crates/harmony-tui",
 ]
 
 [workspace.package]
-version = "1.1.30"
+version = "1.1.31"
 edition = "2021"
 license = "MIT"
-authors = ["Forge Contributors"]
+authors = ["Harmony Contributors"]
 
 [workspace.dependencies]
 anyhow = "1"
@@ -51,12 +51,12 @@ eventsource-stream = "0.2"
 bytes = "1"
 parking_lot = "0.12"
 
-forge-config = { path = "crates/forge-config" }
-forge-core = { path = "crates/forge-core" }
-forge-provider = { path = "crates/forge-provider" }
-forge-tool = { path = "crates/forge-tool" }
-forge-safety = { path = "crates/forge-safety" }
-forge-mcp = { path = "crates/forge-mcp" }
-forge-parallel = { path = "crates/forge-parallel" }
-forge-ssh = { path = "crates/forge-ssh" }
-forge-tui = { path = "crates/forge-tui" }
+harmony-config = { path = "crates/harmony-config" }
+harmony-core = { path = "crates/harmony-core" }
+harmony-provider = { path = "crates/harmony-provider" }
+harmony-tool = { path = "crates/harmony-tool" }
+harmony-safety = { path = "crates/harmony-safety" }
+harmony-mcp = { path = "crates/harmony-mcp" }
+harmony-parallel = { path = "crates/harmony-parallel" }
+harmony-ssh = { path = "crates/harmony-ssh" }
+harmony-tui = { path = "crates/harmony-tui" }
