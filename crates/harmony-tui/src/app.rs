@@ -1036,7 +1036,17 @@ impl TuiApp {
             .unwrap_or(0);
         Self {
             input: String::new(),
-            output_text: "Harmony ready. Type a message, /provider, or /help.\n".into(),
+            output_text: {
+                let ready = providers.iter().filter(|p| p.ready).count();
+                let total = providers.len();
+                if total == 0 {
+                    "Harmony ready. Type a message, /provider, or /help.\n".into()
+                } else {
+                    format!(
+                        "Harmony ready · {ready}/{total} providers ready · /provider to switch · /help\n"
+                    )
+                }
+            },
             status: "idle".into(),
             model: session.model.clone(),
             provider: "unknown".into(),
@@ -1900,7 +1910,10 @@ impl TuiApp {
             .unwrap_or(0);
     }
 
-    pub fn select_provider(&mut self, name: &str) -> Result<(), String> {
+    /// Select a provider for `/model` filtering. Returns a status line.
+    /// Unknown names are `Err`. Not-ready providers are still selected so the
+    /// user can browse models; the status line tells them which env var to set.
+    pub fn select_provider(&mut self, name: &str) -> Result<String, String> {
         let Some(p) = self
             .providers
             .iter()
@@ -1913,22 +1926,26 @@ impl TuiApp {
                 names.join(", ")
             ));
         };
-        if !p.ready {
-            let key = p
-                .api_key_env
-                .clone()
-                .unwrap_or_else(|| "API key".into());
-            return Err(format!(
-                "Provider '{}' is not ready — set env {} and restart, or pick another provider.",
-                p.name, key
-            ));
-        }
         self.apply_provider_filter(Some(p.name.clone()));
         self.provider = p.name.clone();
         if let Some(first) = p.models.first() {
             self.model = first.clone();
         }
-        Ok(())
+        if p.ready {
+            Ok(format!(
+                "Provider set to {} · model {}",
+                self.provider, self.model
+            ))
+        } else {
+            let key = p
+                .api_key_env
+                .clone()
+                .unwrap_or_else(|| "API key".into());
+            Ok(format!(
+                "Provider set to {} · model {} · needs env {} (export it and restart before chatting)",
+                self.provider, self.model, key
+            ))
+        }
     }
 
     pub fn open_provider_picker(&mut self) -> bool {
@@ -3576,16 +3593,15 @@ pub async fn run_tui(
                                 KeyCode::Enter => {
                                     if let Some(p) = app.provider_picker_selected().cloned() {
                                         match app.select_provider(&p.name) {
-                                            Ok(()) => {
+                                            Ok(msg) => {
                                                 let model = app.model.clone();
                                                 set_model(&agent, session, &mut app, model);
-                                                app.push_output(
-                                                    &format!(
-                                                        "Provider set to {} · model {}",
-                                                        app.provider, app.model
-                                                    ),
-                                                    Style::default().fg(THEME.warning),
-                                                );
+                                                let style = if msg.contains("needs env") {
+                                                    Style::default().fg(THEME.warning)
+                                                } else {
+                                                    Style::default().fg(THEME.warning)
+                                                };
+                                                app.push_output(&msg, style);
                                             }
                                             Err(e) => {
                                                 app.push_output(
@@ -4264,13 +4280,10 @@ async fn handle_slash_command(
         SlashCommand::Provider(args) => {
             if let Some(name) = args {
                 match app.select_provider(&name) {
-                    Ok(()) => {
+                    Ok(msg) => {
                         let model = app.model.clone();
                         set_model(&agent, session, app, model);
-                        app.push_output(
-                            &format!("Provider set to {} · model {}", app.provider, app.model),
-                            Style::default().fg(THEME.warning),
-                        );
+                        app.push_output(&msg, Style::default().fg(THEME.warning));
                     }
                     Err(e) => {
                         app.push_output(&e, Style::default().fg(THEME.error));

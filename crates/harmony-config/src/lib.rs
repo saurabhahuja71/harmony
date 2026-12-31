@@ -746,12 +746,30 @@ impl HarmonyConfig {
     }
 }
 
+/// Env values that mean "local stub" rather than a real cloud API key.
+fn is_placeholder_api_key(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "" | "ollama" | "sglang" | "changeme" | "none" | "null"
+    )
+}
+
+fn env_api_key(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !is_placeholder_api_key(v))
+}
+
 /// True when this provider can be called with the current environment.
 pub fn provider_credentials_ready(config: &ProviderConfig) -> bool {
     if !config.enabled {
         return false;
     }
-    if config.api_key.as_ref().is_some_and(|k| !k.is_empty()) {
+    if config
+        .api_key
+        .as_ref()
+        .is_some_and(|k| !is_placeholder_api_key(k))
+    {
         return true;
     }
     match config.kind {
@@ -759,14 +777,21 @@ pub fn provider_credentials_ready(config: &ProviderConfig) -> bool {
         ProviderKind::OpenAiCompatible => match &config.api_key_env {
             None => true,
             Some(env) => {
-                // Accept a few common aliases for GitHub tokens.
-                if std::env::var(env).is_ok() {
+                if env_api_key(env).is_some() {
                     return true;
                 }
-                if env == "GITHUB_TOKEN" {
-                    return std::env::var("GH_TOKEN").is_ok();
+                // Common aliases.
+                match env.as_str() {
+                    "GITHUB_TOKEN" => env_api_key("GH_TOKEN").is_some(),
+                    "OPENCODE_API_KEY" => {
+                        env_api_key("OPENCODE_GO_API_KEY").is_some()
+                            || env_api_key("OPENCODE_ZEN_API_KEY").is_some()
+                    }
+                    "OPENROUTER_API_KEY" => env_api_key("OR_API_KEY").is_some(),
+                    "GEMINI_API_KEY" => env_api_key("GOOGLE_API_KEY").is_some(),
+                    "XAI_API_KEY" => env_api_key("GROK_API_KEY").is_some(),
+                    _ => false,
                 }
-                false
             }
         },
     }

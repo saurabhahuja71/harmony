@@ -1,6 +1,7 @@
 # Harmony through OCI Generative AI (Grok + GPT-5.x on the same endpoint).
-# Optional: `HARMONY_CONFIG=…/config.oci-grok.toml oh` (default `oh` uses Sol).
-# `/model` opens a picker across these models.
+# OCI GenAI Grok default; also lists other LLM providers for `/provider`.
+# Providers without their api_key_env set show as "need key".
+# Launch: HARMONY_CONFIG=.../config.oci-grok.toml oh
 [agent]
 model = "xai.grok-4.7"
 temperature = 0.2
@@ -29,6 +30,116 @@ priority = 1
 [providers.headers]
 OpenAI-Project = "${OCI_GENAI_PROJECT_ID}"
 
+
+# --- OpenRouter (Claude, Gemini, DeepSeek, and many others via one key) ---
+[[providers]]
+name = "openrouter"
+kind = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+models = [
+  "anthropic/claude-sonnet-4",
+  "anthropic/claude-opus-4",
+  "google/gemini-2.5-pro",
+  "deepseek/deepseek-chat",
+  "openai/gpt-4.1",
+  "x-ai/grok-3",
+]
+enabled = true
+priority = 10
+
+# --- OpenCode Go / Zen (key from ~/.local/share/opencode/auth.json) ---
+[[providers]]
+name = "opencode"
+kind = "openai_compatible"
+base_url = "https://opencode.ai/zen/go/v1"
+api_key_env = "OPENCODE_API_KEY"
+models = ["big-pickle", "gpt-5-nano", "minimax-m2.5"]
+enabled = true
+priority = 15
+
+# --- OpenAI ---
+[[providers]]
+name = "openai"
+kind = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+models = ["gpt-4.1", "gpt-4o", "o4-mini"]
+enabled = true
+priority = 20
+
+# --- xAI Grok ---
+[[providers]]
+name = "xai"
+kind = "openai_compatible"
+base_url = "https://api.x.ai/v1"
+api_key_env = "XAI_API_KEY"
+models = ["grok-3", "grok-3-mini", "grok-2"]
+enabled = true
+priority = 25
+
+# --- Google Gemini (OpenAI-compatible endpoint) ---
+[[providers]]
+name = "gemini"
+kind = "openai_compatible"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+api_key_env = "GEMINI_API_KEY"
+models = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"]
+enabled = true
+priority = 30
+
+# --- DeepSeek ---
+[[providers]]
+name = "deepseek"
+kind = "openai_compatible"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+models = ["deepseek-chat", "deepseek-reasoner"]
+enabled = true
+priority = 35
+
+# --- Hugging Face Inference Router ---
+[[providers]]
+name = "huggingface"
+kind = "openai_compatible"
+base_url = "https://router.huggingface.co/v1"
+api_key_env = "HF_TOKEN"
+models = [
+  "meta-llama/Llama-3.3-70B-Instruct",
+  "Qwen/Qwen2.5-Coder-32B-Instruct",
+]
+enabled = true
+priority = 40
+
+# --- Groq ---
+[[providers]]
+name = "groq"
+kind = "openai_compatible"
+base_url = "https://api.groq.com/openai/v1"
+api_key_env = "GROQ_API_KEY"
+models = ["llama-3.3-70b-versatile", "qwen/qwen3-32b"]
+enabled = true
+priority = 45
+
+# --- GitHub Models (GITHUB_TOKEN or GH_TOKEN) ---
+[[providers]]
+name = "github-models"
+kind = "openai_compatible"
+base_url = "https://models.github.ai/inference"
+api_key_env = "GITHUB_TOKEN"
+models = ["openai/gpt-4o", "deepseek/DeepSeek-R1", "meta/Meta-Llama-3.1-70B-Instruct"]
+enabled = true
+priority = 50
+
+# --- Local Ollama ---
+[[providers]]
+name = "ollama"
+kind = "ollama"
+base_url = "http://127.0.0.1:11434"
+models = ["llama3.2", "qwen2.5-coder", "codellama"]
+enabled = true
+priority = 60
+
 [safety]
 workspace_trust_required = true
 restrict_to_workspace = true
@@ -39,3 +150,4 @@ file_tools = true
 shell = true
 git = true
 search = true
+http = true
